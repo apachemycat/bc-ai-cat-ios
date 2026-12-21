@@ -59,6 +59,7 @@ CI 的 `build-simulator` job 在 `macos-15` 上安装 XcodeGen、生成工程、
 4. 在 Variables 添加 `ENABLE_SIGNING=true`；如果要 CI 自动上传 TestFlight，再加 `ENABLE_TESTFLIGHT_UPLOAD=true`。
 5. 项目不使用 App Group，自动签名通常会自动创建 `com.bcaicat.assistant` 与 `com.bcaicat.assistant.broadcast` 的 App ID 和 profile。若 CI 报 Bundle ID 不存在，只需在开发者后台 Identifiers 手动创建这两个 App ID（不需要额外 capability），再重跑。
 6. `workflow_dispatch` 运行 `build-signed`，导出 `BCAICat-ipa` artifact；在 App Store Connect → TestFlight 添加自己为内部测试员，iPhone 装 TestFlight 安装即可（内部测试无需上架审核）。
+7. 也可以用脚本一次性配置并触发：`scripts/configure_signing.sh /path/to/AuthKey_XXXX.p8 <KEY_ID> <ISSUER_ID> <TEAM_ID> yes`。
 
 > 签名和自动配置可能因 Xcode 版本/账号状态不同而需要微调；如果 CI 报错，把日志贴回来继续改。
 
