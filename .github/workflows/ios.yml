@@ -40,6 +40,33 @@ jobs:
           fi
           grep -q "BUILD SUCCEEDED" build.log
 
+      - name: Verify embedded broadcast extension
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Debug-iphonesimulator/BCAICat.app"
+          test -d "$APP/PlugIns/BroadcastExtension.appex"
+          ls -la "$APP/PlugIns"
+          plutil -p "$APP/Info.plist" | grep -E "CFBundleIdentifier|UIBackgroundModes|NSAllowsArbitraryLoads"
+          plutil -p "$APP/PlugIns/BroadcastExtension.appex/Info.plist"
+
+      - name: Build for device SDK (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project BCAICat.xcodeproj \
+            -scheme BCAICat \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build-device.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)|\*\*" || true
+          if grep -q "BUILD FAILED" build-device.log; then
+            tail -n 120 build-device.log
+            exit 1
+          fi
+          grep -q "BUILD SUCCEEDED" build-device.log
+          ls -la build-device/Build/Products/Debug-iphoneos/BCAICat.app/PlugIns
+
   build-signed:
     name: Archive + export IPA + upload TestFlight
     if: ${{ vars.ENABLE_SIGNING == 'true' }}
