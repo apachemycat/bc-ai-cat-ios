@@ -11,20 +11,60 @@ final class AppModel: ObservableObject {
     @Published var isSpeaking = false
 
     private let speech = SpeechService()
-    private var timer: Timer?
-    private var pollingStarted = false
+    private let server = LocalServer()
+    private let qa = QAService()
+    private var bootstrapped = false
 
     func bootstrap() {
-        config = ConfigStore.load()
-        status = ConfigStore.loadStatus()
+        guard !bootstrapped else { return }
+        bootstrapped = true
+        config = AppConfigStore.load()
         speech.onSpeakingChanged = { [weak self] speaking in
             Task { @MainActor in self?.isSpeaking = speaking }
         }
-        startPolling()
+
+        server.configProvider = { AppConfigStore.load() }
+        server.onOCR = { [weak self] lines in
+            let text = lines.joined(separator: "\n")
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.status.extensionRunning = true
+                self.status.updatedAt = Date().timeIntervalSince1970
+                self.status.lastOCR = String(text.prefix(400))
+                if !lines.isEmpty {
+                    self.qa.handle(lines: lines)
+                }
+            }
+        }
+
+        qa.onQuestion = { [weak self] question in
+            Task { @MainActor [weak self] in
+                self?.status.lastQuestion = question
+            }
+        }
+        qa.onAnswer = { [weak self] question, answer in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.status.lastAnswer = answer
+                self.status.lastError = ""
+                self.status.updatedAt = Date().timeIntervalSince1970
+                self.status.extensionRunning = true
+                self.appendRecent(AnswerItem(createdAt: Date().timeIntervalSince1970, question: question, answer: answer))
+                if self.config.ttsEnabled {
+                    self.speech.speak(answer, rate: self.config.ttsRate)
+                }
+            }
+        }
+        qa.onError = { [weak self] message in
+            Task { @MainActor [weak self] in
+                self?.status.lastError = message
+            }
+        }
+        server.start()
     }
 
     func saveConfig() {
-        ConfigStore.save(config)
+        AppConfigStore.save(config)
         savedNotice = "已保存"
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             Task { @MainActor in
@@ -38,7 +78,7 @@ final class AppModel: ObservableObject {
             speech.stopKeepAlive()
             listening = false
         } else {
-            ConfigStore.save(config)
+            AppConfigStore.save(config)
             speech.startKeepAlive()
             listening = true
         }
@@ -60,40 +100,7 @@ final class AppModel: ObservableObject {
         status.extensionRunning && Date().timeIntervalSince1970 - status.updatedAt < 8
     }
 
-    private func startPolling() {
-        guard !pollingStarted else { return }
-        pollingStarted = true
-        let timer = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    private func poll() {
-        status = ConfigStore.loadStatus()
-        let items = Outbox.pending()
-        guard !items.isEmpty else { return }
-        if listening {
-            let now = Date().timeIntervalSince1970
-            for item in items {
-                Outbox.remove(id: item.id)
-                appendRecent(item)
-                if now - item.createdAt > 25 { continue }
-                if config.ttsEnabled {
-                    speech.speak(item.answer, rate: config.ttsRate)
-                }
-            }
-        } else {
-            let known = Set(recentAnswers.map { $0.id })
-            for item in items where !known.contains(item.id) {
-                appendRecent(item)
-            }
-        }
-    }
-
     private func appendRecent(_ item: AnswerItem) {
-        if recentAnswers.contains(where: { $0.id == item.id }) { return }
         recentAnswers.append(item)
         if recentAnswers.count > 20 {
             recentAnswers.removeFirst(recentAnswers.count - 20)

@@ -59,7 +59,7 @@ struct ContentView: View {
                     if !model.savedNotice.isEmpty {
                         Text(model.savedNotice).font(.caption).foregroundColor(.green)
                     }
-                    Text("配置只保存在本机 App Group 容器里，不会提交到仓库。")
+                    Text("配置只保存在本机 App 的 UserDefaults 里，不会提交到仓库。")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

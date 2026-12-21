@@ -11,28 +11,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var lastFrameAt: CFTimeInterval = 0
     private var processing = false
 
-    override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
-        ConfigStore.updateStatus { status in
-            status.extensionRunning = true
-            status.updatedAt = Date().timeIntervalSince1970
-            status.lastError = ""
-        }
-    }
+    override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {}
 
     override func broadcastPaused() {}
 
     override func broadcastResumed() {}
 
-    override func broadcastFinished() {
-        ConfigStore.updateStatus { status in
-            status.extensionRunning = false
-            status.updatedAt = Date().timeIntervalSince1970
-        }
-    }
+    override func broadcastFinished() {}
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
         guard sampleBufferType == .video else { return }
-        let config = ConfigStore.load()
+        let config = processor.config()
         let interval = min(3.0, max(0.5, config.ocrInterval))
         let now = CFAbsoluteTimeGetCurrent()
 

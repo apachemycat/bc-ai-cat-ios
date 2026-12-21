@@ -3,76 +3,21 @@ import CoreImage
 import CoreVideo
 import Vision
 
-/// Runs inside the Broadcast Upload Extension. Keeps memory low: crop the
-/// configured comment band, downscale it, run on-device Vision OCR, filter
-/// for questions and call the LLM one request at a time.
+/// Runs inside the Broadcast Upload Extension. Video-only, small footprint:
+/// crop the configured comment band, downscale, run on-device Vision OCR and
+/// post the recognized lines to the host app on 127.0.0.1.
 final class BroadcastProcessor {
     private let ciContext = CIContext(options: [.useSoftwareRenderer: true])
-    private let pipeline = QuestionPipeline()
-    private let llmClient = LlmClient()
-    private let llmQueue = DispatchQueue(label: "com.bcaicat.broadcast.llm", qos: .utility)
-    private let lock = NSLock()
-    private var llmBusy = false
+    private let bridge = LocalBridge()
+
+    func config() -> AppConfig {
+        bridge.currentConfig()
+    }
 
     func process(pixelBuffer: CVPixelBuffer, orientationRaw: UInt32, config: AppConfig) {
         autoreleasepool {
-            let startedAt = CFAbsoluteTimeGetCurrent()
             let lines = recognizeLines(pixelBuffer: pixelBuffer, orientationRaw: orientationRaw, config: config)
-            let text = lines.joined(separator: "\n")
-            let elapsedMs = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000)
-            ConfigStore.updateStatus { status in
-                status.extensionRunning = true
-                status.updatedAt = Date().timeIntervalSince1970
-                status.lastOCR = String(text.prefix(400))
-                if lines.isEmpty == false {
-                    status.lastError = ""
-                }
-            }
-            guard !lines.isEmpty else { return }
-
-            lock.lock()
-            let busy = llmBusy
-            lock.unlock()
-            guard !busy else { return }
-
-            guard let candidate = pipeline.pickQuestion(from: lines, config: config) else { return }
-            ConfigStore.updateStatus { status in
-                status.updatedAt = Date().timeIntervalSince1970
-                status.lastQuestion = candidate.content
-                status.lastOCR = String(text.prefix(400)) + "\n[OCR \(elapsedMs)ms]"
-            }
-
-            lock.lock()
-            if llmBusy {
-                lock.unlock()
-                return
-            }
-            llmBusy = true
-            lock.unlock()
-
-            let question = candidate.content
-            llmQueue.async { [weak self] in
-                guard let self = self else { return }
-                let result = self.llmClient.ask(question: question, config: config)
-                self.lock.lock()
-                self.llmBusy = false
-                self.lock.unlock()
-                if let answer = result.text, !answer.isEmpty {
-                    Outbox.enqueue(question: question, answer: answer)
-                    ConfigStore.updateStatus { status in
-                        status.updatedAt = Date().timeIntervalSince1970
-                        status.lastQuestion = question
-                        status.lastAnswer = answer
-                        status.lastError = ""
-                    }
-                } else {
-                    let message = result.error ?? "LLM 调用失败"
-                    ConfigStore.updateStatus { status in
-                        status.updatedAt = Date().timeIntervalSince1970
-                        status.lastError = message
-                    }
-                }
-            }
+            bridge.send(lines: lines)
         }
     }
 

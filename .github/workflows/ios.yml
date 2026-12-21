@@ -49,23 +49,30 @@ jobs:
           plutil -p "$APP/Info.plist" | grep -E "CFBundleIdentifier|UIBackgroundModes|NSAllowsArbitraryLoads"
           plutil -p "$APP/PlugIns/BroadcastExtension.appex/Info.plist"
 
-      - name: Build for device SDK (unsigned)
+      - name: Archive unsigned device build and package IPA
         run: |
-          set -o pipefail
+          set -euo pipefail
           xcodebuild \
             -project BCAICat.xcodeproj \
             -scheme BCAICat \
-            -configuration Debug \
+            -configuration Release \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath build-device \
+            -archivePath "$RUNNER_TEMP/BCAICat-unsigned.xcarchive" \
             CODE_SIGNING_ALLOWED=NO \
-            build 2>&1 | tee build-device.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)|\*\*" || true
-          if grep -q "BUILD FAILED" build-device.log; then
-            tail -n 120 build-device.log
-            exit 1
-          fi
-          grep -q "BUILD SUCCEEDED" build-device.log
-          ls -la build-device/Build/Products/Debug-iphoneos/BCAICat.app/PlugIns
+            archive > "$RUNNER_TEMP/archive-unsigned.log" 2>&1 || { tail -n 120 "$RUNNER_TEMP/archive-unsigned.log"; exit 1; }
+          grep -E "error:|warning:|ARCHIVE" "$RUNNER_TEMP/archive-unsigned.log" | tail -n 30 || true
+          APP="$RUNNER_TEMP/BCAICat-unsigned.xcarchive/Products/Applications/BCAICat.app"
+          test -d "$APP/PlugIns/BroadcastExtension.appex"
+          rm -rf "$RUNNER_TEMP/ipa" && mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry BCAICat-unsigned.ipa Payload)
+          ls -lh "$RUNNER_TEMP/ipa/BCAICat-unsigned.ipa"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BCAICat-unsigned-ipa
+          path: ${{ runner.temp }}/ipa/BCAICat-unsigned.ipa
 
   build-signed:
     name: Archive + export IPA + upload TestFlight

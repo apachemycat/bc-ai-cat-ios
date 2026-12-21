@@ -41,11 +41,7 @@ targets:
           - audio
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-    entitlements:
-      path: BCAICat/BCAICat.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.bcaicat.assistant
+        NSLocalNetworkUsageDescription: 用于本机 App 与屏幕广播扩展之间的本地通信
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bcaicat.assistant
@@ -79,11 +75,7 @@ targets:
           RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-    entitlements:
-      path: BroadcastExtension/BroadcastExtension.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.bcaicat.assistant
+        NSLocalNetworkUsageDescription: 用于本机 App 与屏幕广播扩展之间的本地通信
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.bcaicat.assistant.broadcast
