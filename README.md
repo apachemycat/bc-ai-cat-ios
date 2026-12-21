@@ -1,0 +1,84 @@
+# BC AI 直播助聊 · iPhone 版
+
+在 **没有 Mac** 的环境下开发的极简原生 iPhone 直播助聊：
+
+- **ReplayKit 广播扩展**采集屏幕画面（**不采集音频**）
+- **Vision** 端侧中文 OCR → 问题过滤/去重 → OpenAI 兼容 LLM 回答
+- **主 App** 用 `UIBackgroundModes: audio` 播放不可闻的静音循环保持后台存活，读取答案后用 `AVSpeechSynthesizer` 中文播报
+- App 与扩展通过 **App Group** 共享配置与答案队列
+- 公开仓库 + **GitHub Actions macOS runner** 云编译，本机不需要 Mac
+
+## 已知边界（先看）
+
+1. **必须从控制中心手动开始广播**：长按「屏幕录制」→ 选择「直播助聊」，再回到抖音。系统不允许 App 自动启动广播。
+2. **不能在抖音上画悬浮窗，也不能自动点击抖音**；界面提示不是重点，回答只通过语音播报，App 里保留最近回答列表。
+3. **TTS 不会进入抖音直播流**：只在本机扬声器/耳机播放，和抖音播放声音共存（`mixWithOthers`）。
+4. **广播扩展内存上限约 50 MB**：OCR 使用降采样后的评论带，不加载大模型，不处理音频。
+5. **App Group 能力需要付费 Apple Developer 账号**（约 $99/年）。免费个人签名不支持 App Groups，无法把这套 App 装上真机；本仓库的模拟器编译不需要任何账号。
+6. **保持存活是灰色手段**：静音音频循环用于自用/TestFlight 内测可行，不适合上架 App Store；若系统回收扩展或主 App，直播结束后重新开始待命即可。
+7. 识别区域默认是抖音竖屏评论区（`top=0.52, bottom=0.95, left=0.0, right=0.92`）；不同直播间布局不同，可在 App 里滑杆调整，先看「OCR」一行确认抓到的是评论区。
+
+## 仓库结构
+
+```
+BCAICat/              主 App：设置、后台待命、TTS 播报、最近回答
+BroadcastExtension/   ReplayKit 广播扩展：采帧、裁剪、Vision OCR、过滤、LLM
+Shared/               App Group 路径、配置、状态、答案队列（两个 target 共用）
+project.yml           XcodeGen 工程描述（不提交 .xcodeproj）
+.github/workflows/    公开仓库免费 macOS runner 编译；可选签名 + TestFlight 上传
+```
+
+## 构建（本地 Linux + GitHub Actions）
+
+本机（Linux）只需要能写代码和推 GitHub，**不需要安装 Xcode**：
+
+```bash
+git add . && git commit -m "..." && git push
+gh run watch   # 或 gh run list / gh run view --log
+```
+
+CI 默认任务 `build-simulator` 在 `macos-15` 上安装 XcodeGen、生成工程、编译模拟器目标，不需要任何密钥。公开仓库的 macOS runner 免费。
+
+本地如果想先检查工程描述：`xcodegen generate` 只能在 macOS 上运行，Linux 上直接 push 等 CI 即可。
+
+## 签名与安装到 iPhone（需要付费 Apple Developer 账号）
+
+1. 在 iPhone 上用 **Apple Developer App** 或网页注册 Apple Developer Program（个人主体最快）。
+2. 在 [App Store Connect](https://appstoreconnect.apple.com) → 用户和访问 → 集成 → **App Store Connect API** 创建密钥（角色 Admin），下载 `.p8`，记下 Key ID、Issuer ID；在开发者后台记下 Team ID。
+3. 在 GitHub 仓库 Settings → Secrets and variables → Actions 添加 Secrets：
+   - `APPLE_API_KEY_P8`：`.p8` 文件的 base64（`base64 -w0 AuthKey_XXX.p8`）
+   - `APPLE_API_KEY_ID`
+   - `APPLE_API_ISSUER_ID`
+   - `APPLE_TEAM_ID`
+4. 在 Variables 添加 `ENABLE_SIGNING=true`；如果要 CI 自动上传 TestFlight，再加 `ENABLE_TESTFLIGHT_UPLOAD=true`。
+5. 首次签名若失败提示 Bundle ID 或 App Group 不存在：在开发者后台 Identifiers 里创建/启用：
+   - App ID `com.bcaicat.assistant`
+   - App ID `com.bcaicat.assistant.broadcast`
+   - 两个 App ID 都勾选 App Groups，并创建 `group.com.bcaicat.assistant` 分配给它们
+   也可以让 Xcode 自动签名在 CI 上尝试自动注册；失败时按上面手动建一次即可。
+6. `workflow_dispatch` 运行 `build-signed`，导出 `BCAICat-ipa` artifact；在 App Store Connect → TestFlight 添加自己为内部测试员，iPhone 装 TestFlight 安装即可（内部测试无需上架审核）。
+
+> 签名和 App Group 的具体配置可能因 Xcode 版本/账号状态不同而需要微调；如果 CI 报错，把日志贴回来继续改。
+
+## 使用步骤
+
+1. 打开 App，填 LLM Base URL / 模型 / API Key（支持 DeepSeek、通义千问、OpenAI 兼容接口；局域网 llama.cpp 也可以，手机需能访问电脑 IP）。点「保存设置」，可先点「测试播报」。
+2. 点「开始后台待命并播放回答」，允许后台音频（App 会播一个不可闻的静音循环保持存活），然后切到抖音开直播。
+3. 从控制中心长按录屏按钮 → 选择「直播助聊」→ 开始广播（不请求麦克风权限）。
+4. 保持顶部红色录屏条。扩展每约 1 秒抓一帧，裁剪评论区 → OCR → 检测到观众提问 → 调 LLM → 答案写进 App Group 队列 → 主 App 语音播报。
+5. 结束后从控制中心停止广播，回到 App 点「停止待命」。
+
+## 排查
+
+| 现象 | 排查 |
+|---|---|
+| App 里「扩展状态」一直未广播 | 确认从控制中心长按录屏选择了「直播助聊」；广播扩展崩溃时也会显示未广播，看 iPhone 设置 → 隐私与安全性 → 分析与改进 → 分析数据里 `BroadcastExtension` 开头的崩溃日志 |
+| 扩展广播几秒后自己停了 | 多半是 50 MB 内存超限（jetsam）。调大「识别间隔」或缩小识别区域后重试 |
+| OCR 为空或抓错区域 | 切回 App 看「OCR」显示的内容，调整上/下/左/右边界与识别间隔 |
+| 有 OCR 没有回答 | 看「错误」一行：API Key/模型/Base URL 错误、问题被过滤、或问题没被判定为提问 |
+| 有回答但没声音 | 确认「开始后台待命」在运行、媒体音量未静音、可在 App 里点「测试播报」；锁屏/控制中心静音会静音 TTS |
+| 主 App 切到抖音后被挂起、不播报 | 确认已点「开始后台待命」并听到静音保持；iOS 低电量模式/长时间后台可能仍会挂起，回 App 重新点一次 |
+
+## 与本机原版的关系
+
+本仓库是 iPhone 独立运行的 MVP，不依赖 PC；问题过滤/去重规则从 `bc-ai-cat` 的 Android/Linux 版本精简移植而来，但未包含商品库、答案缓存、ASR、知识库等能力。
