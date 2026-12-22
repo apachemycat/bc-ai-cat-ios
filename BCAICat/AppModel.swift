@@ -13,6 +13,7 @@ final class AppModel: ObservableObject {
     private let speech = SpeechService()
     private let server = LocalServer()
     private let qa = QAService()
+    private let entryAnnouncer = EntryAnnouncer()
     private var bootstrapped = false
 
     func bootstrap() {
@@ -31,6 +32,9 @@ final class AppModel: ObservableObject {
                 self.status.extensionRunning = true
                 self.status.updatedAt = Date().timeIntervalSince1970
                 self.status.lastOCR = String(text.prefix(400))
+                if let name = self.entryAnnouncer.handle(lines: lines), self.config.ttsEnabled {
+                    self.speech.speak("欢迎\(name)回来", rate: self.config.ttsRate)
+                }
                 if !lines.isEmpty {
                     self.qa.handle(lines: lines)
                 }
