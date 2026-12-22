@@ -11,3 +11,4 @@ DerivedData/
 *.dSYM
 .DS_Store
 xcuserdata/
+tools/
