@@ -6,6 +6,7 @@
 - 扩展用 **Vision** 端侧中文 OCR，只把识别出的文字 POST 给本机主 App（`127.0.0.1:18765`）
 - **主 App** 内完成问题过滤/去重 → OpenAI 兼容 LLM → `AVSpeechSynthesizer` 中文播报；同时用 `UIBackgroundModes: audio` 播放不可闻的静音循环保持后台存活
 - 主 App 和扩展之间走 loopback HTTP，**不需要 App Group 或任何特殊 entitlement**
+- 支持连接 `gz-ai-bc-server`：定时上报运行状态、接收服务端配置与远程指令（默认 10 分钟，可配置 60–3600 秒）
 - 公开仓库 + **GitHub Actions macOS runner** 云编译，本机不需要 Mac；CI 同时产出未签名 IPA artifact
 
 ## 已知边界（先看）
@@ -26,6 +27,7 @@ BCAICat/              主 App：设置、后台待命、本机服务、问题过
   QAService.swift     后台队列：问题过滤 + LLM，一次只处理一个请求
   QuestionPipeline.swift / LlmClient.swift
   SpeechService.swift 静音保活循环 + AVSpeechSynthesizer
+  CloudSyncService.swift  gz-ai-bc-server 定时同步：状态上报 + 配置拉取 + 远程指令回执
 BroadcastExtension/   ReplayKit 广播扩展：采帧、裁剪、Vision OCR、POST 到本机
 Shared/               两个 target 共用的 AppConfig / OcrPayload 等模型
 project.yml           XcodeGen 工程描述（不提交 .xcodeproj）
@@ -85,6 +87,20 @@ CI 里的 `BCAICat-unsigned-ipa` artifact 是未签名 IPA。可以用 SideStore
 | 有 OCR 没有回答 | 看「错误」一行：API Key/模型/Base URL 错误、问题被过滤、或问题没被判定为提问 |
 | 有回答但没声音 | 确认「开始后台待命」在运行、媒体音量未静音、可在 App 里点「测试播报」；锁屏/控制中心静音会静音 TTS |
 | 主 App 切到抖音后被挂起、不播报 | 确认已点「开始后台待命」并听到静音保持；iOS 低电量模式/长时间后台可能仍会挂起，回 App 重新点一次 |
+
+## 云端同步（gz-ai-bc-server）
+
+App 内「云端同步 / 多机协作」可直接连接 `gz-ai-bc-server`（默认 `http://<电脑局域网IP>:8789`）：
+
+- 填写服务地址、API Token（服务端未设置 Token 时留空）和设备名称，打开「启用定时同步」后点「保存云端设置」。
+- 默认每 10 分钟发一个 `POST /api/v1/sync`（间隔 60–3600 秒；服务端可用 `sync_interval_sec` 覆盖）：同时上报状态快照、拉取配置（配置 hash 相同则不下发配置体）、领取远程指令并回执上次指令结果。
+- 未保持长连接、未额外申请后台保活；失败按 1/2/4… 分钟指数退避，上限为同步间隔；命令执行后 3 秒快速跟进一次回执。
+- 服务端配置格式 `{"settings":{...},"reload":true,"sync_interval_sec":600}`。iOS 支持 `AppConfig` 字段名及对应蛇形别名：
+  `llmBaseURL/llm_base_url`, `llmModel/llm_model`, `llmAPIKey/llm_api_key`, `systemPrompt/system_prompt`,
+  `cropTop/crop_bottom/cropLeft/cropRight`（及 `crop_*`）、`cooldownSeconds/cooldown_seconds`,
+  `maxTokens/max_tokens`, `temperature`, `ttsRate/tts_rate`, `ocrInterval/ocr_interval`,
+  `ttsEnabled/tts_enabled`, `platform`, `deviceName/device_name`。
+- 远程指令支持 `reload_config`、`apply_settings`、`reload`、`clear_session`，执行结果会在下一次同步回执给服务端看板。
 
 ## 与本机原版的关系
 

@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -9,19 +10,40 @@ final class AppModel: ObservableObject {
     @Published var recentAnswers: [AnswerItem] = []
     @Published var savedNotice = ""
     @Published var isSpeaking = false
+    @Published var cloudSync = CloudSyncState()
 
     private let speech = SpeechService()
     private let server = LocalServer()
     private let qa = QAService()
     private let entryAnnouncer = EntryAnnouncer()
+    private let cloud = CloudSyncService()
     private var bootstrapped = false
+    private var askCount = 0
+    private var answerCount = 0
+    private let startedAt = Date().timeIntervalSince1970
 
     func bootstrap() {
         guard !bootstrapped else { return }
         bootstrapped = true
         config = AppConfigStore.load()
+        var identityChanged = false
+        if config.deviceId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            config.deviceId = UUID().uuidString.lowercased()
+            identityChanged = true
+        }
+        if config.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            config.deviceName = name.isEmpty ? "iPhone" : String(name.prefix(80))
+            identityChanged = true
+        }
+        if identityChanged {
+            AppConfigStore.save(config)
+        }
         speech.onSpeakingChanged = { [weak self] speaking in
-            Task { @MainActor in self?.isSpeaking = speaking }
+            Task { @MainActor in
+                self?.isSpeaking = speaking
+                self?.pushRuntime()
+            }
         }
 
         server.configProvider = { AppConfigStore.load() }
@@ -38,17 +60,22 @@ final class AppModel: ObservableObject {
                 if !lines.isEmpty {
                     self.qa.handle(lines: lines)
                 }
+                self.pushRuntime()
             }
         }
 
         qa.onQuestion = { [weak self] question in
             Task { @MainActor [weak self] in
-                self?.status.lastQuestion = question
+                guard let self = self else { return }
+                self.askCount += 1
+                self.status.lastQuestion = question
+                self.pushRuntime()
             }
         }
         qa.onAnswer = { [weak self] question, answer in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
+                self.answerCount += 1
                 self.status.lastAnswer = answer
                 self.status.lastError = ""
                 self.status.updatedAt = Date().timeIntervalSince1970
@@ -57,18 +84,54 @@ final class AppModel: ObservableObject {
                 if self.config.ttsEnabled {
                     self.speech.speak(answer, rate: self.config.ttsRate)
                 }
+                self.pushRuntime()
             }
         }
         qa.onError = { [weak self] message in
             Task { @MainActor [weak self] in
                 self?.status.lastError = message
+                self?.pushRuntime()
             }
         }
+
+        // gz-ai-bc-server cloud sync (status report + remote config + commands).
+        cloud.onStateChanged = { [weak self] state in
+            Task { @MainActor [weak self] in
+                self?.cloudSync = state
+            }
+        }
+        cloud.onConfigUpdated = { [weak self] newConfig in
+            Task { @MainActor [weak self] in
+                self?.config = newConfig
+            }
+        }
+        cloud.onReload = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.qa.reset()
+                self.speech.stopSpeaking()
+                self.pushRuntime()
+            }
+        }
+        cloud.onClearSession = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.qa.reset()
+                self.recentAnswers.removeAll()
+                self.status.lastQuestion = ""
+                self.status.lastAnswer = ""
+                self.pushRuntime()
+            }
+        }
+        pushRuntime()
+        cloud.start()
         server.start()
     }
 
     func saveConfig() {
         AppConfigStore.save(config)
+        cloud.onSettingsChanged()
+        pushRuntime()
         savedNotice = "已保存"
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             Task { @MainActor in
@@ -83,9 +146,15 @@ final class AppModel: ObservableObject {
             listening = false
         } else {
             AppConfigStore.save(config)
+            cloud.onSettingsChanged()
             speech.startKeepAlive()
             listening = true
         }
+        pushRuntime()
+    }
+
+    func cloudSyncNow() {
+        cloud.requestSyncNow()
     }
 
     func testSpeak() {
@@ -98,10 +167,46 @@ final class AppModel: ObservableObject {
 
     func clearRecent() {
         recentAnswers.removeAll()
+        pushRuntime()
     }
 
     func extensionActive() -> Bool {
         status.extensionRunning && Date().timeIntervalSince1970 - status.updatedAt < 8
+    }
+
+    private func pushRuntime() {
+        var snapshot = CloudRuntimeSnapshot()
+        snapshot.listening = listening
+        snapshot.extensionRunning = extensionActive()
+        snapshot.lastOCR = status.lastOCR
+        snapshot.lastQuestion = status.lastQuestion
+        snapshot.lastAnswer = status.lastAnswer
+        snapshot.lastError = status.lastError
+        snapshot.isSpeaking = isSpeaking
+        snapshot.askCount = askCount
+        snapshot.answerCount = answerCount
+        snapshot.lastAnswerAt = recentAnswers.last?.createdAt ?? 0
+        snapshot.lastAnswerQuestion = recentAnswers.last?.question ?? ""
+        snapshot.batteryPercent = currentBatteryPercent()
+        snapshot.charging = currentCharging()
+        snapshot.powerSave = ProcessInfo.processInfo.isLowPowerModeEnabled
+        snapshot.startedAt = startedAt
+        cloud.updateRuntime(snapshot)
+    }
+
+    private func currentBatteryPercent() -> Int {
+        let device = UIDevice.current
+        if !device.isBatteryMonitoringEnabled {
+            device.isBatteryMonitoringEnabled = true
+        }
+        let level = device.batteryLevel
+        if level < 0 { return 100 }
+        return max(0, min(100, Int((level * 100.0).rounded())))
+    }
+
+    private func currentCharging() -> Bool {
+        let state = UIDevice.current.batteryState
+        return state == .charging || state == .full
     }
 
     private func appendRecent(_ item: AnswerItem) {

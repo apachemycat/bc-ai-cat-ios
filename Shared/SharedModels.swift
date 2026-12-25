@@ -18,6 +18,17 @@ struct AppConfig: Codable, Equatable {
     var ttsRate: Float
     var ocrInterval: Double
     var ttsEnabled: Bool
+    /// Live platform label used for status reporting / future per-platform tuning.
+    var platform: String
+    /// gz-ai-bc-server cloud sync identity and settings (host app only).
+    var deviceId: String
+    var deviceName: String
+    var cloudSyncEnabled: Bool
+    var cloudServerURL: String
+    var cloudSyncToken: String
+    var cloudSyncIntervalSec: Int
+    var cloudConfigHash: String
+    var cloudConfigVersion: Int
 
     static let defaultSystemPrompt = "你是一个中文直播间助聊助手。用简短、口语化、友好的中文回答观众的问题，控制在 40 字以内，直接给答案，不要重复问题，不要编造价格或库存。"
 
@@ -36,12 +47,24 @@ struct AppConfig: Codable, Equatable {
         ttsRate = 0.52
         ocrInterval = 1.0
         ttsEnabled = true
+        platform = "douyin"
+        deviceId = ""
+        deviceName = ""
+        cloudSyncEnabled = false
+        cloudServerURL = ""
+        cloudSyncToken = ""
+        cloudSyncIntervalSec = 600
+        cloudConfigHash = ""
+        cloudConfigVersion = 0
     }
 
     enum CodingKeys: String, CodingKey {
         case llmBaseURL, llmModel, llmAPIKey, systemPrompt
         case cropTop, cropBottom, cropLeft, cropRight
         case cooldownSeconds, maxTokens, temperature, ttsRate, ocrInterval, ttsEnabled
+        case platform
+        case deviceId, deviceName, cloudSyncEnabled, cloudServerURL, cloudSyncToken
+        case cloudSyncIntervalSec, cloudConfigHash, cloudConfigVersion
     }
 
     init(from decoder: Decoder) throws {
@@ -61,6 +84,15 @@ struct AppConfig: Codable, Equatable {
         ttsRate = try c.decodeIfPresent(Float.self, forKey: .ttsRate) ?? d.ttsRate
         ocrInterval = try c.decodeIfPresent(Double.self, forKey: .ocrInterval) ?? d.ocrInterval
         ttsEnabled = try c.decodeIfPresent(Bool.self, forKey: .ttsEnabled) ?? d.ttsEnabled
+        platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? d.platform
+        deviceId = try c.decodeIfPresent(String.self, forKey: .deviceId) ?? d.deviceId
+        deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? d.deviceName
+        cloudSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .cloudSyncEnabled) ?? d.cloudSyncEnabled
+        cloudServerURL = try c.decodeIfPresent(String.self, forKey: .cloudServerURL) ?? d.cloudServerURL
+        cloudSyncToken = try c.decodeIfPresent(String.self, forKey: .cloudSyncToken) ?? d.cloudSyncToken
+        cloudSyncIntervalSec = try c.decodeIfPresent(Int.self, forKey: .cloudSyncIntervalSec) ?? d.cloudSyncIntervalSec
+        cloudConfigHash = try c.decodeIfPresent(String.self, forKey: .cloudConfigHash) ?? d.cloudConfigHash
+        cloudConfigVersion = try c.decodeIfPresent(Int.self, forKey: .cloudConfigVersion) ?? d.cloudConfigVersion
     }
 }
 

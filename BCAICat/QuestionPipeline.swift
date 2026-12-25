@@ -40,6 +40,10 @@ final class QuestionPipeline {
         return nil
     }
 
+    func reset() {
+        recent.removeAll()
+    }
+
     func markAnswered(_ content: String) {
         let now = Date().timeIntervalSince1970
         recent.append((key(content), now))

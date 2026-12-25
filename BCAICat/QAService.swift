@@ -13,6 +13,12 @@ final class QAService {
     private let llm = LlmClient()
     private var busy = false
 
+    func reset() {
+        queue.async { [weak self] in
+            self?.pipeline.reset()
+        }
+    }
+
     func handle(lines: [String]) {
         lock.lock()
         if busy {
