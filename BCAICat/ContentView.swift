@@ -44,6 +44,42 @@ struct ContentView: View {
                     }
                 }
 
+                Section("云端同步 / 多机协作") {
+                    Toggle("启用定时同步", isOn: $model.config.cloudSyncEnabled)
+                    TextField("服务地址（如 http://192.168.1.10:8789）", text: $model.config.cloudServerURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    SecureField("API Token（可选）", text: $model.config.cloudSyncToken)
+                    TextField("设备名称", text: $model.config.deviceName)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Stepper("同步间隔 \(model.config.cloudSyncIntervalSec) 秒",
+                            value: $model.config.cloudSyncIntervalSec,
+                            in: 60...3600, step: 60)
+                    HStack {
+                        Text("设备 ID")
+                        Spacer()
+                        Text(model.config.deviceId)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    HStack(spacing: 10) {
+                        Button("保存云端设置") { model.saveConfig() }
+                        Button("立即同步") { model.cloudSyncNow() }
+                            .disabled(!model.config.cloudSyncEnabled ||
+                                model.config.cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    Text(cloudStatusParts.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundColor(cloudStatusColor)
+                    Text("每轮只发一个 POST：上报状态 + 拉取配置（hash 相同不返回配置体）+ 领取并回执远程指令；默认 10 分钟，失败指数退避，不保持长连接。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+
                 Section("直播平台") {
                     Picker("平台", selection: $model.config.platform) {
                         Text("抖音").tag("douyin")
@@ -104,42 +140,6 @@ struct ContentView: View {
                             .frame(width: 44)
                     }
                     Button("停止播报") { model.speechStop() }
-                }
-
-                Section("云端同步 / 多机协作") {
-                    Toggle("启用定时同步", isOn: $model.config.cloudSyncEnabled)
-                    TextField("服务地址（如 http://192.168.1.10:8789）", text: $model.config.cloudServerURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                    SecureField("API Token（可选）", text: $model.config.cloudSyncToken)
-                    TextField("设备名称", text: $model.config.deviceName)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Stepper("同步间隔 \(model.config.cloudSyncIntervalSec) 秒",
-                            value: $model.config.cloudSyncIntervalSec,
-                            in: 60...3600, step: 60)
-                    HStack {
-                        Text("设备 ID")
-                        Spacer()
-                        Text(model.config.deviceId)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    HStack(spacing: 10) {
-                        Button("保存云端设置") { model.saveConfig() }
-                        Button("立即同步") { model.cloudSyncNow() }
-                            .disabled(!model.config.cloudSyncEnabled ||
-                                model.config.cloudServerURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    Text(cloudStatusParts.joined(separator: " · "))
-                        .font(.caption)
-                        .foregroundColor(cloudStatusColor)
-                    Text("每轮只发一个 POST：上报状态 + 拉取配置（hash 相同不返回配置体）+ 领取并回执远程指令；默认 10 分钟，失败指数退避，不保持长连接。")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
                 }
 
                 Section("最近回答") {
