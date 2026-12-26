@@ -94,12 +94,16 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
         keepAliveRunning = true
     }
 
-    func stopKeepAlive() {
+    func stopKeepAlive(deactivateSession: Bool = true) {
         synthesizer.stopSpeaking(at: .immediate)
         keepAlivePlayer?.stop()
         keepAlivePlayer = nil
         keepAliveRunning = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        // MusicService plays in the same session; keep it active when music
+        // is still running independently of listening.
+        if deactivateSession {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
     }
 
     func speak(_ text: String, rate: Float) {
@@ -118,7 +122,9 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer.stopSpeaking(at: .immediate)
     }
 
-    private func activateSession() {
+    /// Shared by MusicService: same .spokenAudio session means its
+    /// AVAudioPlayer is injected into the mic just like TTS.
+    func activateSession() {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])

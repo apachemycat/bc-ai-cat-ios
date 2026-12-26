@@ -18,6 +18,10 @@ struct AppConfig: Codable, Equatable {
     var ttsRate: Float
     var ocrInterval: Double
     var ttsEnabled: Bool
+    /// Background music: independent toggle (not tied to listening), played
+    /// through the same AVAudioSession so it is injected into the mic.
+    var musicEnabled: Bool
+    var musicVolume: Float
     /// Live platform label used for status reporting / future per-platform tuning.
     var platform: String
     /// gz-ai-bc-server cloud sync identity and settings (host app only).
@@ -47,6 +51,8 @@ struct AppConfig: Codable, Equatable {
         ttsRate = 0.52
         ocrInterval = 1.0
         ttsEnabled = true
+        musicEnabled = false
+        musicVolume = 0.5
         platform = "douyin"
         deviceId = ""
         deviceName = ""
@@ -62,6 +68,7 @@ struct AppConfig: Codable, Equatable {
         case llmBaseURL, llmModel, llmAPIKey, systemPrompt
         case cropTop, cropBottom, cropLeft, cropRight
         case cooldownSeconds, maxTokens, temperature, ttsRate, ocrInterval, ttsEnabled
+        case musicEnabled, musicVolume
         case platform
         case deviceId, deviceName, cloudSyncEnabled, cloudServerURL, cloudSyncToken
         case cloudSyncIntervalSec, cloudConfigHash, cloudConfigVersion
@@ -84,6 +91,8 @@ struct AppConfig: Codable, Equatable {
         ttsRate = try c.decodeIfPresent(Float.self, forKey: .ttsRate) ?? d.ttsRate
         ocrInterval = try c.decodeIfPresent(Double.self, forKey: .ocrInterval) ?? d.ocrInterval
         ttsEnabled = try c.decodeIfPresent(Bool.self, forKey: .ttsEnabled) ?? d.ttsEnabled
+        musicEnabled = try c.decodeIfPresent(Bool.self, forKey: .musicEnabled) ?? d.musicEnabled
+        musicVolume = try c.decodeIfPresent(Float.self, forKey: .musicVolume) ?? d.musicVolume
         platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? d.platform
         deviceId = try c.decodeIfPresent(String.self, forKey: .deviceId) ?? d.deviceId
         deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? d.deviceName

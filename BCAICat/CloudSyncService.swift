@@ -36,6 +36,9 @@ struct CloudRuntimeSnapshot {
     var batteryPercent: Int = 100
     var charging: Bool = true
     var powerSave: Bool = false
+    var musicEnabled: Bool = false
+    var musicCurrentTrack: String = ""
+    var musicCachedCount: Int = 0
     var startedAt: TimeInterval = Date().timeIntervalSince1970
 }
 
@@ -55,6 +58,9 @@ struct CloudSyncError: LocalizedError {
 final class CloudSyncService {
     var onStateChanged: ((CloudSyncState) -> Void)?
     var onConfigUpdated: ((AppConfig) -> Void)?
+    /// Fired on the main queue after every successful sync; AppModel uses it
+    /// to refresh the background-music playlist.
+    var onSyncCompleted: (() -> Void)?
     var onReload: (() -> Void)?
     var onClearSession: (() -> Void)?
 
@@ -428,6 +434,9 @@ final class CloudSyncService {
         state.running = false
         state.lastElapsedMs = Int((now - started) * 1000)
         savePrefs()
+        DispatchQueue.main.async { [weak self] in
+            self?.onSyncCompleted?()
+        }
         return followup
     }
 
@@ -532,7 +541,12 @@ final class CloudSyncService {
             "compliance_pending": 0,
             "event_source": eventSource,
             "last_answer": lastAnswer,
-            "uptime_sec": uptime
+            "uptime_sec": uptime,
+            "music": [
+                "enabled": config.musicEnabled,
+                "current_track": snap.musicCurrentTrack,
+                "cached_count": snap.musicCachedCount
+            ]
         ]
     }
 
@@ -669,6 +683,12 @@ extension AppConfig {
         }
         if let v = patchBool(patch, "ttsEnabled", "tts_enabled") {
             c.ttsEnabled = v
+        }
+        if let v = patchBool(patch, "musicEnabled", "music_enabled") {
+            c.musicEnabled = v
+        }
+        if let v = patchDouble(patch, "musicVolume", "music_volume") {
+            c.musicVolume = Float(min(1.0, max(0.0, v)))
         }
         if let v = patchString(patch, "platform") {
             let p = v.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

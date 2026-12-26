@@ -12,8 +12,11 @@ final class AppModel: ObservableObject {
     @Published var isSpeaking = false
     @Published var cloudSync = CloudSyncState()
     @Published var micInjection = MicInjectionStatus()
+    @Published var musicNowPlaying = ""
+    @Published var musicCachedCount = 0
 
     private let speech = SpeechService()
+    private lazy var music = MusicService(speech: speech)
     private let server = LocalServer()
     private let qa = QAService()
     private let entryAnnouncer = EntryAnnouncer()
@@ -118,8 +121,26 @@ final class AppModel: ObservableObject {
         }
         cloud.onConfigUpdated = { [weak self] newConfig in
             Task { @MainActor [weak self] in
-                self?.config = newConfig
+                guard let self else { return }
+                self.config = newConfig
+                self.syncMusicState()
             }
+        }
+        cloud.onSyncCompleted = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.music.refresh(config: self?.config ?? AppConfig())
+            }
+        }
+        music.onStateChanged = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.musicNowPlaying = self.music.currentTitle
+                self.musicCachedCount = self.music.cachedCount
+                self.pushRuntime()
+            }
+        }
+        if config.musicEnabled {
+            music.start(config: config)
         }
         cloud.onReload = { [weak self] in
             Task { @MainActor [weak self] in
@@ -147,6 +168,7 @@ final class AppModel: ObservableObject {
 
     func saveConfig() {
         AppConfigStore.save(config)
+        syncMusicState()
         cloud.onSettingsChanged()
         pushRuntime()
         savedNotice = "已保存"
@@ -157,9 +179,34 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Independent background-music switch: start/stop immediately,
+    /// regardless of listening state.
+    func setMusicEnabled(_ enabled: Bool) {
+        config.musicEnabled = enabled
+        AppConfigStore.save(config)
+        syncMusicState()
+        pushRuntime()
+    }
+
+    func setMusicVolume(_ value: Float) {
+        config.musicVolume = value
+        AppConfigStore.save(config)
+        music.setVolume(value)
+    }
+
+    private func syncMusicState() {
+        if config.musicEnabled {
+            music.start(config: config)
+        } else {
+            music.stop()
+        }
+        musicNowPlaying = music.currentTitle
+        musicCachedCount = music.cachedCount
+    }
+
     func toggleListening() {
         if listening {
-            speech.stopKeepAlive()
+            speech.stopKeepAlive(deactivateSession: !config.musicEnabled)
             listening = false
         } else {
             AppConfigStore.save(config)
@@ -212,6 +259,9 @@ final class AppModel: ObservableObject {
         snapshot.batteryPercent = currentBatteryPercent()
         snapshot.charging = currentCharging()
         snapshot.powerSave = ProcessInfo.processInfo.isLowPowerModeEnabled
+        snapshot.musicEnabled = config.musicEnabled
+        snapshot.musicCurrentTrack = music.currentTitle
+        snapshot.musicCachedCount = music.cachedCount
         snapshot.startedAt = startedAt
         cloud.updateRuntime(snapshot)
     }

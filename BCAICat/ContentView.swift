@@ -151,6 +151,25 @@ struct ContentView: View {
                             .frame(width: 44)
                     }
                     Button("停止播报") { model.speechStop() }
+                    Toggle("背景音乐", isOn: Binding(
+                        get: { model.config.musicEnabled },
+                        set: { model.setMusicEnabled($0) }))
+                    HStack {
+                        Text("音乐音量")
+                        Slider(value: Binding(
+                            get: { model.config.musicVolume },
+                            set: { model.setMusicVolume($0) }), in: 0...1)
+                        Text(String(format: "%.2f", model.config.musicVolume))
+                            .monospacedDigit()
+                            .frame(width: 44)
+                    }
+                    if !model.musicNowPlaying.isEmpty {
+                        Text("正在播放：\(model.musicNowPlaying)（本地缓存 \(model.musicCachedCount) 首）")
+                            .foregroundColor(.secondary)
+                    } else if model.config.musicEnabled {
+                        Text("正在从云端拉取歌单…（本地缓存 \(model.musicCachedCount) 首）")
+                            .foregroundColor(.secondary)
+                    }
                 }
 
                 Section("最近回答") {
