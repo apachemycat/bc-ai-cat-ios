@@ -12,15 +12,17 @@ enum MicInjectionPermissionState: Equatable {
 struct MicInjectionStatus: Equatable {
     var permission: MicInjectionPermissionState = .undetermined
     var channelAvailable = false
+    var everChannelAvailable = false
+    var channelAvailableAt: TimeInterval = 0
     var injectionEnabled = false
     var lastError = ""
     var lastEvent = ""
     var updatedAt: TimeInterval = 0
 
-    /// Permission granted, injection mode preferred, and the system currently
-    /// exposes a compatible call/live input stream (iOS 18.2+).
+    /// Permission granted, injection mode preferred, and a compatible call/live
+    /// input stream was exposed during this run (iOS 18.2+).
     var isSupported: Bool {
-        permission == .granted && injectionEnabled && channelAvailable
+        permission == .granted && injectionEnabled && (channelAvailable || everChannelAvailable)
     }
 }
 
@@ -38,6 +40,9 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
     private var injectionCapabilitiesObserver: NSObjectProtocol?
     private var injectionPermissionRequestInFlight = false
     private var lastInjectionEvent = ""
+    private var everChannelAvailable = false
+    private var channelAvailableAt: TimeInterval = 0
+    private var lastReportedChannelAvailable = false
 
     override init() {
         super.init()
@@ -172,9 +177,22 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
         }
 
         let session = AVAudioSession.sharedInstance()
+        let nowAvailable = session.isMicrophoneInjectionAvailable
+        if nowAvailable != lastReportedChannelAvailable {
+            if nowAvailable {
+                everChannelAvailable = true
+                channelAvailableAt = Date().timeIntervalSince1970
+                lastInjectionEvent = "检测到注入通道可用"
+            } else {
+                lastInjectionEvent = "注入通道已不可用"
+            }
+            lastReportedChannelAvailable = nowAvailable
+        }
         var status = MicInjectionStatus()
         status.permission = Self.mapPermission(AVAudioApplication.shared.microphoneInjectionPermission)
-        status.channelAvailable = session.isMicrophoneInjectionAvailable
+        status.channelAvailable = nowAvailable
+        status.everChannelAvailable = everChannelAvailable
+        status.channelAvailableAt = channelAvailableAt
         status.injectionEnabled = session.preferredMicrophoneInjectionMode == .spokenAudio
         status.lastError = injectionStatus.lastError
         status.lastEvent = lastInjectionEvent
@@ -230,8 +248,6 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
 
     @available(iOS 18.2, *)
     private func handleInjectionCapabilitiesChange(_ notification: Notification) {
-        let available = notification.userInfo?[AVAudioSessionMicrophoneInjectionIsAvailableKey] as? Bool ?? false
-        lastInjectionEvent = "通道能力变化 available=\(available)"
         refreshInjectionStatus(autoEnable: true)
     }
 

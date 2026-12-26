@@ -198,7 +198,9 @@ struct ContentView: View {
             if !status.injectionEnabled {
                 return status.lastError.isEmpty ? "未开启" : "开启失败"
             }
-            return status.channelAvailable ? "支持" : "已开启（等待直播/通话）"
+            if status.channelAvailable { return "支持" }
+            if status.everChannelAvailable { return "支持（曾检测到通道）" }
+            return "已开启（等待直播/通话）"
         }
     }
 
@@ -229,9 +231,15 @@ struct ContentView: View {
         case .granted:
             var parts: [String] = [
                 "权限已授权",
-                status.injectionEnabled ? "注入已开启" : "注入未开启",
-                status.channelAvailable ? "通道可用" : "通道未检测到"
+                status.injectionEnabled ? "注入已开启" : "注入未开启"
             ]
+            if status.channelAvailable {
+                parts.append("通道可用")
+            } else if status.everChannelAvailable && status.channelAvailableAt > 0 {
+                parts.append("曾检测到通道可用 " + formatTime(status.channelAvailableAt))
+            } else {
+                parts.append("通道未检测到")
+            }
             if !status.lastError.isEmpty { parts.append(status.lastError) }
             if !status.lastEvent.isEmpty { parts.append(status.lastEvent) }
             if status.updatedAt > 0 { parts.append("更新 " + formatTime(status.updatedAt)) }
