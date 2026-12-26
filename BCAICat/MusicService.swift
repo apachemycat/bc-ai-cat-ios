@@ -71,7 +71,7 @@ final class MusicService: NSObject, AVAudioPlayerDelegate {
             }
         }
         mediaServicesObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.mediaServicesResetNotification, object: nil, queue: .main
+            forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.playing else { return }
