@@ -41,7 +41,7 @@ struct AppConfig: Codable, Equatable {
         cropBottom = 0.95
         cropLeft = 0.0
         cropRight = 0.92
-        cooldownSeconds = 30.0
+        cooldownSeconds = 10.0
         maxTokens = 120
         temperature = 0.4
         ttsRate = 0.52

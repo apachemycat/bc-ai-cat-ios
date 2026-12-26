@@ -7,7 +7,10 @@ import Vision
 /// crop the configured comment band, downscale, run on-device Vision OCR and
 /// post the recognized lines to the host app on 127.0.0.1.
 final class BroadcastProcessor {
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: true])
+    // Hardware (Metal) rendering: the software renderer made every frame
+    // crawl on-device and throttled the effective OCR rate well below the
+    // configured interval.
+    private let ciContext = CIContext()
     private let bridge = LocalBridge()
 
     func config() -> AppConfig {
@@ -28,9 +31,12 @@ final class BroadcastProcessor {
             return []
         }
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
+        // .fast + no language correction keeps a frame well under the 1 s
+        // sampling interval; .accurate with correction was the main latency
+        // source (frames were dropped while a previous OCR was still running).
+        request.recognitionLevel = .fast
         request.recognitionLanguages = ["zh-Hans", "en-US"]
-        request.usesLanguageCorrection = true
+        request.usesLanguageCorrection = false
         request.minimumTextHeight = 0.008
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         do {
