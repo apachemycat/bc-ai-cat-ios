@@ -1,6 +1,29 @@
 import Foundation
 import AVFoundation
 
+enum MicInjectionPermissionState: Equatable {
+    case unsupportedOS
+    case serviceDisabled
+    case undetermined
+    case denied
+    case granted
+}
+
+struct MicInjectionStatus: Equatable {
+    var permission: MicInjectionPermissionState = .undetermined
+    var channelAvailable = false
+    var injectionEnabled = false
+    var lastError = ""
+    var lastEvent = ""
+    var updatedAt: TimeInterval = 0
+
+    /// Permission granted, injection mode preferred, and the system currently
+    /// exposes a compatible call/live input stream (iOS 18.2+).
+    var isSupported: Bool {
+        permission == .granted && injectionEnabled && channelAvailable
+    }
+}
+
 /// Keeps the host app alive in the background (audio background mode) by
 /// playing an inaudible 1-LSB loop, and speaks answers with AVSpeechSynthesizer.
 /// The broadcast extension cannot own an audio session reliably, so TTS lives here.
@@ -9,6 +32,12 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
     private var keepAlivePlayer: AVAudioPlayer?
     private(set) var keepAliveRunning = false
     var onSpeakingChanged: ((Bool) -> Void)?
+
+    private(set) var injectionStatus = MicInjectionStatus()
+    var onInjectionStatusChanged: ((MicInjectionStatus) -> Void)?
+    private var injectionCapabilitiesObserver: NSObjectProtocol?
+    private var injectionPermissionRequestInFlight = false
+    private var lastInjectionEvent = ""
 
     override init() {
         super.init()
@@ -19,10 +48,28 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
             name: AVAudioSession.interruptionNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleMediaServicesReset(_:)),
+            name: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil
+        )
+        if #available(iOS 18.2, *) {
+            injectionCapabilitiesObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.microphoneInjectionCapabilitiesChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                self?.handleInjectionCapabilitiesChange(notification)
+            }
+        }
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        if let observer = injectionCapabilitiesObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     func startKeepAlive() {
@@ -70,10 +117,15 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            if #available(iOS 18.2, *),
+               AVAudioApplication.shared.microphoneInjectionPermission == .granted {
+                try? session.setPreferredMicrophoneInjectionMode(.spokenAudio)
+            }
             try session.setActive(true)
         } catch {
             // Keep trying; TTS may still work with system defaults.
         }
+        refreshInjectionStatus(autoEnable: true)
     }
 
     @objc private func handleInterruption(_ notification: Notification) {
@@ -83,6 +135,130 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
         if type == .ended && keepAliveRunning {
             activateSession()
             keepAlivePlayer?.play()
+        }
+    }
+
+    @objc private func handleMediaServicesReset(_ notification: Notification) {
+        if keepAliveRunning {
+            activateSession()
+            keepAlivePlayer?.play()
+        }
+        refreshInjectionStatus(autoEnable: true)
+    }
+
+    // MARK: - Microphone injection (iOS 18.2+ "Add Audio in Calls")
+
+    /// Probes whether the system currently supports mixing our TTS into another
+    /// app's microphone input stream, asks for permission on first use, and
+    /// enables spoken-audio injection automatically when possible.
+    func refreshInjectionStatus(autoEnable: Bool = true) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.refreshInjectionStatus(autoEnable: autoEnable)
+            }
+            return
+        }
+
+        guard #available(iOS 18.2, *) else {
+            var status = injectionStatus
+            status.permission = .unsupportedOS
+            status.channelAvailable = false
+            status.injectionEnabled = false
+            status.lastError = ""
+            status.lastEvent = lastInjectionEvent
+            status.updatedAt = Date().timeIntervalSince1970
+            publishInjectionStatus(status)
+            return
+        }
+
+        let session = AVAudioSession.sharedInstance()
+        var status = MicInjectionStatus()
+        status.permission = Self.mapPermission(AVAudioApplication.shared.microphoneInjectionPermission)
+        status.channelAvailable = session.isMicrophoneInjectionAvailable
+        status.injectionEnabled = session.preferredMicrophoneInjectionMode == .spokenAudio
+        status.lastError = injectionStatus.lastError
+        status.lastEvent = lastInjectionEvent
+        status.updatedAt = Date().timeIntervalSince1970
+
+        if autoEnable {
+            switch status.permission {
+            case .undetermined:
+                requestInjectionPermissionIfNeeded()
+            case .granted:
+                if !status.injectionEnabled {
+                    do {
+                        try enableInjectionPreference()
+                        status.lastError = ""
+                    } catch {
+                        status.lastError = "开启注入失败: \(error.localizedDescription)"
+                    }
+                }
+                status.injectionEnabled = session.preferredMicrophoneInjectionMode == .spokenAudio
+                status.channelAvailable = session.isMicrophoneInjectionAvailable
+            case .serviceDisabled, .denied, .unsupportedOS:
+                break
+            }
+        }
+        publishInjectionStatus(status)
+    }
+
+    @available(iOS 18.2, *)
+    private func enableInjectionPreference() throws {
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playback || session.mode != .default
+            || !session.categoryOptions.contains(.mixWithOthers) {
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        }
+        try session.setPreferredMicrophoneInjectionMode(.spokenAudio)
+        try session.setActive(true)
+    }
+
+    @available(iOS 18.2, *)
+    private func requestInjectionPermissionIfNeeded() {
+        guard !injectionPermissionRequestInFlight else { return }
+        injectionPermissionRequestInFlight = true
+        AVAudioApplication.requestMicrophoneInjectionPermission { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.injectionPermissionRequestInFlight = false
+                let granted = (result == .granted)
+                self.lastInjectionEvent = "权限请求: \(Self.describePermission(result))"
+                self.refreshInjectionStatus(autoEnable: granted)
+            }
+        }
+    }
+
+    @available(iOS 18.2, *)
+    private func handleInjectionCapabilitiesChange(_ notification: Notification) {
+        let available = notification.userInfo?[AVAudioSessionMicrophoneInjectionIsAvailableKey] as? Bool ?? false
+        lastInjectionEvent = "通道能力变化 available=\(available)"
+        refreshInjectionStatus(autoEnable: true)
+    }
+
+    private func publishInjectionStatus(_ status: MicInjectionStatus) {
+        injectionStatus = status
+        onInjectionStatusChanged?(status)
+    }
+
+    @available(iOS 18.2, *)
+    private static func mapPermission(_ permission: AVAudioApplication.MicrophoneInjectionPermission) -> MicInjectionPermissionState {
+        switch permission {
+        case .serviceDisabled: return .serviceDisabled
+        case .undetermined: return .undetermined
+        case .denied: return .denied
+        case .granted: return .granted
+        @unknown default: return .undetermined
+        }
+    }
+
+    @available(iOS 18.2, *)
+    private static func describePermission(_ permission: AVAudioApplication.MicrophoneInjectionPermission) -> String {
+        switch permission {
+        case .serviceDisabled: return "serviceDisabled"
+        case .undetermined: return "undetermined"
+        case .denied: return "denied"
+        case .granted: return "granted"
+        @unknown default: return "unknown"
         }
     }
 

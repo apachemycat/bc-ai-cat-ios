@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @EnvironmentObject var model: AppModel
@@ -19,6 +20,16 @@ struct ContentView: View {
                         Text(model.extensionActive() ? "广播中" : "未广播")
                             .foregroundColor(model.extensionActive() ? .green : .secondary)
                     }
+                    HStack {
+                        Text("TTS输入麦克风")
+                        Spacer()
+                        Text(micInjectionText)
+                            .foregroundColor(micInjectionColor)
+                    }
+                    Text(micInjectionDetail)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Button("重新检测 TTS 注入") { model.refreshMicInjection() }
                     Button(model.listening ? "停止待命" : "开始后台待命并播放回答") {
                         model.toggleListening()
                     }
@@ -160,15 +171,71 @@ struct ContentView: View {
                 }
 
                 Section("使用步骤") {
-                    Text("1. 填写 LLM 设置并点「保存设置」。\n2. 点「开始后台待命」，然后切到抖音开直播。\n3. 从控制中心长按录屏按钮 → 选择「直播助聊」开始广播（不需要麦克风）。\n4. 保持顶部红色录屏指示条，助手会识别评论区并用语音播报回答。\n5. 结束后从控制中心停止广播，回到 App 点「停止待命」。")
+                    Text("1. 填写 LLM 设置并点「保存设置」。\n2. 测试 TTS 进麦克风：到 设置 → 辅助功能 → 音频与视觉 → 通话中添加音频 打开总开关，回到 App 会自动申请权限并开启注入。\n3. 点「开始后台待命」，然后切到抖音开直播；开播后回到 App 看顶部「TTS输入麦克风」是否显示「支持」。\n4. 从控制中心长按录屏按钮 → 选择「直播助聊」开始广播（不需要麦克风）。\n5. 保持顶部红色录屏指示条，助手会识别评论区并用语音播报回答。\n6. 结束后从控制中心停止广播，回到 App 点「停止待命」。")
                         .font(.footnote)
-                    Text("注意：iOS 不允许 App 覆盖在抖音上，也不能把 TTS 混进直播流；回答只在本机扬声器/耳机播放。")
+                    Text("注意：iOS 不允许 App 覆盖在抖音上。TTS 默认只在本机扬声器/耳机播放；iOS 18.2+ 会尝试通过系统「通话中添加音频」把 TTS 注入麦克风，是否对直播 App 生效以真机实测为准。")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
             }
             .navigationTitle("直播助聊")
             .onAppear { model.bootstrap() }
+        }
+    }
+
+    private var micInjectionText: String {
+        let status = model.micInjection
+        switch status.permission {
+        case .unsupportedOS:
+            return "不支持（需 iOS 18.2+）"
+        case .serviceDisabled:
+            return "未开启（系统开关关闭）"
+        case .denied:
+            return "未授权（已拒绝）"
+        case .undetermined:
+            return "等待授权"
+        case .granted:
+            if !status.injectionEnabled {
+                return status.lastError.isEmpty ? "未开启" : "开启失败"
+            }
+            return status.channelAvailable ? "支持" : "已开启（等待直播/通话）"
+        }
+    }
+
+    private var micInjectionColor: Color {
+        let status = model.micInjection
+        if status.isSupported { return .green }
+        switch status.permission {
+        case .granted:
+            return status.injectionEnabled ? .orange : .red
+        case .undetermined:
+            return .orange
+        case .serviceDisabled, .denied, .unsupportedOS:
+            return .secondary
+        }
+    }
+
+    private var micInjectionDetail: String {
+        let status = model.micInjection
+        switch status.permission {
+        case .unsupportedOS:
+            return "当前系统 \(UIDevice.current.systemVersion)，需要 iOS 18.2 或更高版本。"
+        case .serviceDisabled:
+            return "请到 设置 → 辅助功能 → 音频与视觉 → 通话中添加音频 打开开关。"
+        case .denied:
+            return "请到 设置 → 直播助聊 → 允许添加音频到通话，然后回到 App 重新检测。"
+        case .undetermined:
+            return "首次使用会自动弹出授权，请点允许。"
+        case .granted:
+            var parts: [String] = [
+                "权限已授权",
+                status.injectionEnabled ? "注入已开启" : "注入未开启",
+                status.channelAvailable ? "通道可用" : "通道未检测到"
+            ]
+            if !status.lastError.isEmpty { parts.append(status.lastError) }
+            if !status.lastEvent.isEmpty { parts.append(status.lastEvent) }
+            if status.updatedAt > 0 { parts.append("更新 " + formatTime(status.updatedAt)) }
+            return parts.joined(separator: " · ")
         }
     }
 

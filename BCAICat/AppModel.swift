@@ -11,6 +11,7 @@ final class AppModel: ObservableObject {
     @Published var savedNotice = ""
     @Published var isSpeaking = false
     @Published var cloudSync = CloudSyncState()
+    @Published var micInjection = MicInjectionStatus()
 
     private let speech = SpeechService()
     private let server = LocalServer()
@@ -18,6 +19,7 @@ final class AppModel: ObservableObject {
     private let entryAnnouncer = EntryAnnouncer()
     private let cloud = CloudSyncService()
     private var bootstrapped = false
+    private var activeObserver: NSObjectProtocol?
     private var askCount = 0
     private var answerCount = 0
     private let startedAt = Date().timeIntervalSince1970
@@ -43,6 +45,20 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 self?.isSpeaking = speaking
                 self?.pushRuntime()
+            }
+        }
+        speech.onInjectionStatusChanged = { [weak self] status in
+            Task { @MainActor in
+                self?.micInjection = status
+            }
+        }
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshMicInjection()
             }
         }
 
@@ -123,6 +139,7 @@ final class AppModel: ObservableObject {
                 self.pushRuntime()
             }
         }
+        refreshMicInjection()
         pushRuntime()
         cloud.start()
         server.start()
@@ -149,8 +166,13 @@ final class AppModel: ObservableObject {
             cloud.onSettingsChanged()
             speech.startKeepAlive()
             listening = true
+            speech.refreshInjectionStatus(autoEnable: true)
         }
         pushRuntime()
+    }
+
+    func refreshMicInjection() {
+        speech.refreshInjectionStatus(autoEnable: true)
     }
 
     func cloudSyncNow() {
