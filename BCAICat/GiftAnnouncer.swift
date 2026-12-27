@@ -51,8 +51,7 @@ final class GiftAnnouncer {
             var count = 1
             if let combo = gift.range(of: #"(?i)[x×]\s*(\d+)\s*$"#, options: .regularExpression) {
                 let digits = String(gift[combo.lowerBound..<combo.upperBound])
-                    .replacingOccurrences(of: CharacterSet(charactersIn: "xX×"), with: "")
-                    .trimmingCharacters(in: .whitespaces)
+                    .filter { $0.isNumber }
                 count = Int(digits) ?? 1
                 gift = String(gift[..<combo.lowerBound]).trimmingCharacters(in: .whitespaces)
             }
