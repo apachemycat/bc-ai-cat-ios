@@ -8,6 +8,7 @@ enum ReplyRuleEngine {
         let haystack = question.lowercased()
         var ordered: [(index: Int, rule: ReplyRule)] = rules.enumerated()
             .filter { $0.element.enabled && !$0.element.keywords.isEmpty && !$0.element.answer.isEmpty }
+            .map { (index: $0.offset, rule: $0.element) }
         ordered.sort { $0.rule.priority != $1.rule.priority ? $0.rule.priority < $1.rule.priority : $0.index < $1.index }
         for (_, rule) in ordered {
             for keyword in rule.keywords where !keyword.isEmpty {
