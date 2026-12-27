@@ -33,6 +33,19 @@ struct AppConfig: Codable, Equatable {
     var cloudSyncIntervalSec: Int
     var cloudConfigHash: String
     var cloudConfigVersion: Int
+    /// Answer cache: repeat questions (similarity >= threshold, seen at
+    /// least twice) are answered from disk instead of calling the LLM.
+    var answerCacheEnabled: Bool
+    var answerCacheSimilarity: Double
+    /// Keyword reply rules, checked before the cache and the LLM.
+    var replyRules: [ReplyRule]
+    /// Compliance guard: banned words are rewritten (confirmMode "off") or
+    /// held for manual approval ("risky" / "all"). All speech is audited.
+    var complianceEnabled: Bool
+    var bannedWords: [String]
+    var confirmMode: String
+    /// Gift / fan-rank / level-up announcements from OCR lines.
+    var giftAnnounceEnabled: Bool
 
     static let defaultSystemPrompt = "你是一个中文直播间助聊助手。用简短、口语化、友好的中文回答观众的问题，控制在 40 字以内，直接给答案，不要重复问题，不要编造价格或库存。"
 
@@ -62,7 +75,31 @@ struct AppConfig: Codable, Equatable {
         cloudSyncIntervalSec = 600
         cloudConfigHash = ""
         cloudConfigVersion = 0
+        answerCacheEnabled = true
+        answerCacheSimilarity = 0.80
+        replyRules = AppConfig.defaultReplyRules
+        complianceEnabled = true
+        bannedWords = AppConfig.defaultBannedWords
+        confirmMode = "off"
+        giftAnnounceEnabled = true
     }
+
+    static let defaultBannedWords: [String] = [
+        "加微信", "加v", "私信我", "扫码", "包治百病", "根治",
+        "稳赚", "零风险", "百分百", "绝对保证", "免费领取"
+    ]
+
+    /// Banned words considered high-risk: with confirmMode "risky" only
+    /// these are held for manual approval, the rest are rewritten away.
+    static let riskyBannedWords: Set<String> = [
+        "包治百病", "根治", "稳赚", "零风险", "百分百", "绝对保证"
+    ]
+
+    static let defaultReplyRules: [ReplyRule] = [
+        ReplyRule(keywords: ["上链接", "链接", "给个链接"], answer: "链接正在准备中，稍等一下哈", priority: 10),
+        ReplyRule(keywords: ["多少钱", "价格", "几块钱", "多钱"], answer: "价格以页面显示为准，详情主播会说明", priority: 20),
+        ReplyRule(keywords: ["哪里发货", "发货", "几天到"], answer: "发货信息以页面为准，谢谢支持", priority: 30)
+    ]
 
     enum CodingKeys: String, CodingKey {
         case llmBaseURL, llmModel, llmAPIKey, systemPrompt
@@ -72,6 +109,8 @@ struct AppConfig: Codable, Equatable {
         case platform
         case deviceId, deviceName, cloudSyncEnabled, cloudServerURL, cloudSyncToken
         case cloudSyncIntervalSec, cloudConfigHash, cloudConfigVersion
+        case answerCacheEnabled, answerCacheSimilarity, replyRules
+        case complianceEnabled, bannedWords, confirmMode, giftAnnounceEnabled
     }
 
     init(from decoder: Decoder) throws {
@@ -102,6 +141,31 @@ struct AppConfig: Codable, Equatable {
         cloudSyncIntervalSec = try c.decodeIfPresent(Int.self, forKey: .cloudSyncIntervalSec) ?? d.cloudSyncIntervalSec
         cloudConfigHash = try c.decodeIfPresent(String.self, forKey: .cloudConfigHash) ?? d.cloudConfigHash
         cloudConfigVersion = try c.decodeIfPresent(Int.self, forKey: .cloudConfigVersion) ?? d.cloudConfigVersion
+        answerCacheEnabled = try c.decodeIfPresent(Bool.self, forKey: .answerCacheEnabled) ?? d.answerCacheEnabled
+        answerCacheSimilarity = try c.decodeIfPresent(Double.self, forKey: .answerCacheSimilarity) ?? d.answerCacheSimilarity
+        replyRules = try c.decodeIfPresent([ReplyRule].self, forKey: .replyRules) ?? d.replyRules
+        complianceEnabled = try c.decodeIfPresent(Bool.self, forKey: .complianceEnabled) ?? d.complianceEnabled
+        bannedWords = try c.decodeIfPresent([String].self, forKey: .bannedWords) ?? d.bannedWords
+        confirmMode = try c.decodeIfPresent(String.self, forKey: .confirmMode) ?? d.confirmMode
+        giftAnnounceEnabled = try c.decodeIfPresent(Bool.self, forKey: .giftAnnounceEnabled) ?? d.giftAnnounceEnabled
+    }
+}
+
+/// Keyword reply rule: when any keyword appears in the question, `answer`
+/// is spoken instead of calling the LLM. Lower `priority` wins.
+struct ReplyRule: Codable, Equatable, Identifiable {
+    var id: UUID
+    var keywords: [String]
+    var answer: String
+    var enabled: Bool
+    var priority: Int
+
+    init(id: UUID = UUID(), keywords: [String], answer: String, enabled: Bool = true, priority: Int = 100) {
+        self.id = id
+        self.keywords = keywords
+        self.answer = answer
+        self.enabled = enabled
+        self.priority = priority
     }
 }
 

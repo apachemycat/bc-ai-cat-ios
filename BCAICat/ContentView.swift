@@ -172,6 +172,69 @@ struct ContentView: View {
                     }
                 }
 
+                Section("问答与合规") {
+                    Toggle("回答缓存", isOn: $model.config.answerCacheEnabled)
+                    Text("相似问题命中缓存直接播报，不调用 LLM（需至少出现 2 次）")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    ForEach($model.config.replyRules) { $rule in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                TextField("关键词（逗号分隔）", text: Binding(
+                                    get: { rule.keywords.joined(separator: ", ") },
+                                    set: { rule.keywords = $0.components(separatedBy: CharacterSet(charactersIn: ",，;； "))
+                                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                                        .filter { !$0.isEmpty } }))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                Toggle("", isOn: $rule.enabled)
+                                    .labelsHidden()
+                            }
+                            TextField("回答", text: $rule.answer, axis: .vertical)
+                                .lineLimit(1...2)
+                            Button("删除规则") {
+                                model.config.replyRules.removeAll { $0.id == rule.id }
+                            }
+                            .font(.caption)
+                            .foregroundColor(.red)
+                        }
+                    }
+                    Button("添加规则") {
+                        model.config.replyRules.append(ReplyRule(keywords: [], answer: "", priority: model.config.replyRules.count * 10))
+                    }
+                    .font(.caption)
+                    Toggle("合规拦截", isOn: $model.config.complianceEnabled)
+                    TextField("违禁词（逗号分隔）", text: Binding(
+                        get: { model.config.bannedWords.joined(separator: ", ") },
+                        set: { model.config.bannedWords = $0.components(separatedBy: CharacterSet(charactersIn: ",，;；\n"))
+                            .map { $0.trimmingCharacters(in: .whitespaces) }
+                            .filter { !$0.isEmpty } }))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    Picker("命中处理", selection: $model.config.confirmMode) {
+                        Text("自动改写").tag("off")
+                        Text("风险词确认").tag("risky")
+                        Text("全部确认").tag("all")
+                    }
+                    Toggle("礼物播报", isOn: $model.config.giftAnnounceEnabled)
+                }
+
+                if !model.pendingConfirmations.isEmpty {
+                    Section("待确认播报") {
+                        ForEach(model.pendingConfirmations) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("问: \(item.question)").font(.caption).foregroundColor(.secondary)
+                                Text(item.answer).font(.subheadline)
+                                HStack {
+                                    Button("通过播报") { model.approveConfirmation(id: item.id) }
+                                        .buttonStyle(.borderedProminent)
+                                    Button("拒绝") { model.rejectConfirmation(id: item.id) }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Section("最近回答") {
                     if model.recentAnswers.isEmpty {
                         Text("暂无").foregroundColor(.secondary)

@@ -14,17 +14,24 @@ final class AppModel: ObservableObject {
     @Published var micInjection = MicInjectionStatus()
     @Published var musicNowPlaying = ""
     @Published var musicCachedCount = 0
+    @Published var pendingConfirmations: [ComplianceManager.PendingConfirmation] = []
 
     private let speech = SpeechService()
     private lazy var music = MusicService(speech: speech)
     private let server = LocalServer()
     private let qa = QAService()
     private let entryAnnouncer = EntryAnnouncer()
+    private let giftAnnouncer = GiftAnnouncer()
+    private let compliance = ComplianceManager()
     private let cloud = CloudSyncService()
     private var bootstrapped = false
     private var activeObserver: NSObjectProtocol?
     private var askCount = 0
     private var answerCount = 0
+    private var llmCount = 0
+    private var cacheHitCount = 0
+    private var ruleHitCount = 0
+    private var ttsChars = 0
     private let startedAt = Date().timeIntervalSince1970
 
     func bootstrap() {
@@ -76,6 +83,10 @@ final class AppModel: ObservableObject {
                 if let name = self.entryAnnouncer.handle(lines: lines), self.config.ttsEnabled {
                     self.speech.speak("欢迎\(name)回来", rate: self.config.ttsRate)
                 }
+                if self.config.giftAnnounceEnabled, self.config.ttsEnabled,
+                   let announcement = self.giftAnnouncer.handle(lines: lines) {
+                    self.speech.speak(announcement, rate: self.config.ttsRate)
+                }
                 if !lines.isEmpty {
                     self.qa.handle(lines: lines)
                 }
@@ -91,18 +102,22 @@ final class AppModel: ObservableObject {
                 self.pushRuntime()
             }
         }
-        qa.onAnswer = { [weak self] question, answer in
+        qa.onAnswer = { [weak self] question, answer, source in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 self.answerCount += 1
+                switch source {
+                case "llm": self.llmCount += 1
+                case "cache": self.cacheHitCount += 1
+                case "rule": self.ruleHitCount += 1
+                default: break
+                }
                 self.status.lastAnswer = answer
                 self.status.lastError = ""
                 self.status.updatedAt = Date().timeIntervalSince1970
                 self.status.extensionRunning = true
                 self.appendRecent(AnswerItem(createdAt: Date().timeIntervalSince1970, question: question, answer: answer))
-                if self.config.ttsEnabled {
-                    self.speech.speak(answer, rate: self.config.ttsRate)
-                }
+                self.speakAnswer(question: question, answer: answer)
                 self.pushRuntime()
             }
         }
@@ -155,6 +170,7 @@ final class AppModel: ObservableObject {
                 guard let self = self else { return }
                 self.qa.reset()
                 self.recentAnswers.removeAll()
+                self.pendingConfirmations.removeAll()
                 self.status.lastQuestion = ""
                 self.status.lastAnswer = ""
                 self.pushRuntime()
@@ -234,6 +250,44 @@ final class AppModel: ObservableObject {
         speech.stopSpeaking()
     }
 
+    /// Compliance-gated speaking for QA answers: pass speaks as-is,
+    /// rewrite speaks the cleaned text, pending queues for approval.
+    private func speakAnswer(question: String, answer: String) {
+        guard config.ttsEnabled else { return }
+        switch compliance.check(text: answer, config: config) {
+        case .pass:
+            ttsChars += answer.count
+            speech.speak(answer, rate: config.ttsRate)
+        case .rewrite(let cleaned):
+            if !cleaned.isEmpty {
+                ttsChars += cleaned.count
+                speech.speak(cleaned, rate: config.ttsRate)
+            }
+        case .pending:
+            if pendingConfirmations.count < 20 {
+                pendingConfirmations.append(ComplianceManager.PendingConfirmation(question: question, answer: answer))
+            }
+        }
+    }
+
+    func approveConfirmation(id: UUID) {
+        guard let idx = pendingConfirmations.firstIndex(where: { $0.id == id }) else { return }
+        let item = pendingConfirmations.remove(at: idx)
+        compliance.audit(kind: "answer", action: "confirm_approve", text: item.answer)
+        if config.ttsEnabled {
+            ttsChars += item.answer.count
+            speech.speak(item.answer, rate: config.ttsRate)
+        }
+        pushRuntime()
+    }
+
+    func rejectConfirmation(id: UUID) {
+        guard let idx = pendingConfirmations.firstIndex(where: { $0.id == id }) else { return }
+        let item = pendingConfirmations.remove(at: idx)
+        compliance.audit(kind: "answer", action: "confirm_reject", text: item.answer)
+        pushRuntime()
+    }
+
     func clearRecent() {
         recentAnswers.removeAll()
         pushRuntime()
@@ -254,6 +308,11 @@ final class AppModel: ObservableObject {
         snapshot.isSpeaking = isSpeaking
         snapshot.askCount = askCount
         snapshot.answerCount = answerCount
+        snapshot.llmCalls = llmCount
+        snapshot.cacheHits = cacheHitCount
+        snapshot.ruleHits = ruleHitCount
+        snapshot.ttsChars = ttsChars
+        snapshot.compliancePending = pendingConfirmations.count
         snapshot.lastAnswerAt = recentAnswers.last?.createdAt ?? 0
         snapshot.lastAnswerQuestion = recentAnswers.last?.question ?? ""
         snapshot.batteryPercent = currentBatteryPercent()

@@ -31,6 +31,11 @@ struct CloudRuntimeSnapshot {
     var isSpeaking: Bool = false
     var askCount: Int = 0
     var answerCount: Int = 0
+    var llmCalls: Int = 0
+    var cacheHits: Int = 0
+    var ruleHits: Int = 0
+    var ttsChars: Int = 0
+    var compliancePending: Int = 0
     var lastAnswerAt: TimeInterval = 0
     var lastAnswerQuestion: String = ""
     var batteryPercent: Int = 100
@@ -499,14 +504,14 @@ final class CloudSyncService {
             "power_save": lowPower
         ]
         let cost: [String: Any] = [
-            "llm_calls": snap.answerCount,
+            "llm_calls": snap.llmCalls,
             "scene_calls": 0,
-            "cache_hits": 0,
-            "rule_hits": 0,
+            "cache_hits": snap.cacheHits,
+            "rule_hits": snap.ruleHits,
             "prompt_tokens": 0,
             "completion_tokens": 0,
             "tts_calls": snap.answerCount,
-            "tts_chars": 0,
+            "tts_chars": snap.ttsChars,
             "total_cost": 0.0
         ]
         let recap: [String: Any] = [
@@ -538,7 +543,7 @@ final class CloudSyncService {
             "power": power,
             "cost": cost,
             "recap": recap,
-            "compliance_pending": 0,
+            "compliance_pending": snap.compliancePending,
             "event_source": eventSource,
             "last_answer": lastAnswer,
             "uptime_sec": uptime,
@@ -697,6 +702,55 @@ extension AppConfig {
         if let v = patchString(patch, "deviceName", "device_name") {
             let name = v.trimmingCharacters(in: .whitespacesAndNewlines)
             if !name.isEmpty { c.deviceName = String(name.prefix(80)) }
+        }
+        if let v = patchBool(patch, "answerCacheEnabled", "answer_cache_enabled") {
+            c.answerCacheEnabled = v
+        }
+        if let v = patchDouble(patch, "answerCacheSimilarity", "answer_cache_similarity") {
+            c.answerCacheSimilarity = min(1.0, max(0.5, v))
+        }
+        if let v = patchBool(patch, "complianceEnabled", "compliance_enabled") {
+            c.complianceEnabled = v
+        }
+        if let v = patchString(patch, "confirmMode", "confirm_mode") {
+            let mode = v.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if ["off", "risky", "all"].contains(mode) { c.confirmMode = mode }
+        }
+        if let v = patchBool(patch, "giftAnnounceEnabled", "gift_announce_enabled") {
+            c.giftAnnounceEnabled = v
+        }
+        if let raw = patch["bannedWords"] as? [Any] {
+            let words = raw.compactMap { stringValue($0) }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !words.isEmpty { c.bannedWords = Array(words.prefix(100)) }
+        } else if let v = patchString(patch, "bannedWords", "banned_words") {
+            let words = v.components(separatedBy: CharacterSet(charactersIn: ",，;；\n"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !words.isEmpty { c.bannedWords = Array(words.prefix(100)) }
+        }
+        if let raw = patch["replyRules"] as? [[String: Any]] {
+            var rules: [ReplyRule] = []
+            for entry in raw {
+                guard let answer = patchString(entry, "answer"),
+                      !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                var keywords: [String] = []
+                if let arr = entry["keywords"] as? [Any] {
+                    keywords = arr.compactMap { stringValue($0) }
+                } else if let single = patchString(entry, "keywords", "keyword") {
+                    keywords = single.components(separatedBy: CharacterSet(charactersIn: ",，;； "))
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+                keywords = keywords.filter { !$0.isEmpty }
+                guard !keywords.isEmpty else { continue }
+                rules.append(ReplyRule(
+                    keywords: Array(keywords.prefix(20)),
+                    answer: String(answer.prefix(300)),
+                    enabled: patchBool(entry, "enabled") ?? true,
+                    priority: patchInt(entry, "priority") ?? 100))
+            }
+            if !rules.isEmpty { c.replyRules = Array(rules.prefix(50)) }
         }
         return c
     }
