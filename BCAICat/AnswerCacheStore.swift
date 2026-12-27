@@ -64,7 +64,7 @@ final class AnswerCacheStore {
         }
         if entries.count > Self.maxEntries {
             entries.sort { $0.updatedAt > $1.updatedAt }
-            entries.removeSubrange(entries.count - Self.maxEntries...)
+            entries = Array(entries.prefix(Self.maxEntries))
         }
         saveLocked()
     }

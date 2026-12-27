@@ -83,7 +83,12 @@ final class ComplianceManager {
             // Cap at the last 200 lines.
             let lines = combined.split(separator: 0x0A, omittingEmptySubsequences: true)
             if lines.count > 200 {
-                combined = Data(lines.suffix(200).joined(separator: "\n").utf8) + Data([0x0A])
+                var kept = Data()
+                for line in lines.suffix(200) {
+                    kept.append(line)
+                    kept.append(0x0A)
+                }
+                combined = kept
             }
             try? combined.write(to: auditURL, options: .atomic)
         } else {
