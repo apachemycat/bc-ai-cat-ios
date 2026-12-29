@@ -683,6 +683,19 @@ extension AppConfig {
         if let v = patchString(patch, "systemPrompt", "system_prompt") {
             c.systemPrompt = String(v.prefix(4000))
         }
+        // Cloud bootstrap overrides: only non-empty values apply, so a
+        // server config can rotate the URL/token but never clear a local one.
+        if let v = patchString(patch, "cloudServerURL", "cloudServerUrl", "cloud_server_url") {
+            let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { c.cloudServerURL = String(trimmed.prefix(500)) }
+        }
+        if let v = patchString(patch, "cloudSyncToken", "cloud_sync_token") {
+            let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { c.cloudSyncToken = String(trimmed.prefix(300)) }
+        }
+        if let v = patchInt(patch, "cloudSyncIntervalSec", "cloud_sync_interval_sec") {
+            c.cloudSyncIntervalSec = min(3600, max(60, v))
+        }
         if let v = patchDouble(patch, "cropTop", "crop_top") {
             c.cropTop = min(0.98, max(0.0, v))
         }

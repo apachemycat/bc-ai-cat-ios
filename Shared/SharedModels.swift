@@ -88,8 +88,8 @@ struct AppConfig: Codable, Equatable {
         platform = "douyin"
         deviceId = ""
         deviceName = ""
-        cloudSyncEnabled = false
-        cloudServerURL = ""
+        cloudSyncEnabled = true
+        cloudServerURL = "http://192.168.3.247:8789"
         cloudSyncToken = ""
         cloudSyncIntervalSec = 600
         cloudConfigHash = ""
