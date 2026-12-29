@@ -15,17 +15,20 @@ final class AppModel: ObservableObject {
     @Published var musicNowPlaying = ""
     @Published var musicCachedCount = 0
     @Published var pendingConfirmations: [ComplianceManager.PendingConfirmation] = []
+    @Published var story = StoryPlayer.Snapshot()
 
     private let speech = SpeechService()
     private lazy var music = MusicService(speech: speech)
     private let server = LocalServer()
     private let qa = QAService()
+    private let storyPlayer = StoryPlayer()
     private let entryAnnouncer = EntryAnnouncer()
     private let giftAnnouncer = GiftAnnouncer()
     private let compliance = ComplianceManager()
     private let cloud = CloudSyncService()
     private var bootstrapped = false
     private var activeObserver: NSObjectProtocol?
+    private var lastQuestionAt: TimeInterval = 0
     private var askCount = 0
     private var answerCount = 0
     private var llmCount = 0
@@ -98,8 +101,43 @@ final class AppModel: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 self.askCount += 1
+                self.lastQuestionAt = Date().timeIntervalSince1970
                 self.status.lastQuestion = question
                 self.pushRuntime()
+            }
+        }
+
+        // Story mode: segment speech goes through the same compliance
+        // gate as QA answers (per segment); whole stories are
+        // sanitized once at generation time.
+        storyPlayer.configProvider = { AppConfigStore.load() }
+        storyPlayer.isSpeaking = { [weak self] in self?.isSpeaking ?? false }
+        storyPlayer.lastQuestionAt = { [weak self] in self?.lastQuestionAt ?? 0 }
+        storyPlayer.isListening = { [weak self] in self?.listening ?? false }
+        storyPlayer.onSegment = { [weak self] segment, title in
+            Task { @MainActor [weak self] in
+                self?.speakStorySegment(segment, title: title)
+            }
+        }
+        storyPlayer.onStateChanged = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.story = self.storyPlayer.snapshot
+                self.pushRuntime()
+            }
+        }
+        storyPlayer.sanitizeStory = { [weak self] segments in
+            guard let self = self else { return nil }
+            switch self.compliance.check(text: segments.joined(separator: "\n"),
+                                         config: self.config) {
+            case .pass: return segments
+            case .rewrite:
+                // Re-apply the rewrite per segment so each spoken
+                // segment stays clean without re-splitting.
+                let banned = self.config.bannedWords
+                return segments.map { ComplianceManager.rewrite($0, banned: banned) }
+                    .filter { !$0.isEmpty }
+            case .pending: return nil
             }
         }
         qa.onAnswer = { [weak self] question, answer, source in
@@ -139,6 +177,7 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.config = newConfig
                 self.syncMusicState()
+                self.storyPlayer.noteConfigChanged()
             }
         }
         cloud.onSyncCompleted = { [weak self] in
@@ -162,6 +201,7 @@ final class AppModel: ObservableObject {
                 guard let self = self else { return }
                 self.qa.reset()
                 self.speech.stopSpeaking()
+                self.storyPlayer.stop()
                 self.pushRuntime()
             }
         }
@@ -169,10 +209,38 @@ final class AppModel: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 self.qa.reset()
+                self.storyPlayer.stop()
                 self.recentAnswers.removeAll()
                 self.pendingConfirmations.removeAll()
                 self.status.lastQuestion = ""
                 self.status.lastAnswer = ""
+                self.pushRuntime()
+            }
+        }
+        cloud.onStoryCommand = { [weak self] type, payload in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                switch type {
+                case "start_story":
+                    self.config.storyModeEnabled = true
+                    AppConfigStore.save(self.config)
+                    self.storyPlayer.start()
+                case "stop_story":
+                    self.config.storyModeEnabled = false
+                    AppConfigStore.save(self.config)
+                    self.storyPlayer.stop()
+                case "next_story":
+                    self.storyPlayer.nextStory()
+                case "set_story_theme":
+                    if let theme = payload["theme"] as? String,
+                       !theme.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.config.storyTheme = String(theme.prefix(80))
+                        AppConfigStore.save(self.config)
+                        self.storyPlayer.noteConfigChanged()
+                    }
+                default:
+                    break
+                }
                 self.pushRuntime()
             }
         }
@@ -185,6 +253,7 @@ final class AppModel: ObservableObject {
     func saveConfig() {
         AppConfigStore.save(config)
         syncMusicState()
+        storyPlayer.noteConfigChanged()
         cloud.onSettingsChanged()
         pushRuntime()
         savedNotice = "已保存"
@@ -210,6 +279,25 @@ final class AppModel: ObservableObject {
         music.setVolume(value)
     }
 
+    /// Story-mode switch: takes effect immediately (starts at the
+    /// next story boundary when enabling, stops at the current
+    /// segment boundary when disabling).
+    func nextStory() {
+        guard config.storyModeEnabled else { return }
+        storyPlayer.nextStory()
+    }
+
+    func setStoryEnabled(_ enabled: Bool) {
+        config.storyModeEnabled = enabled
+        AppConfigStore.save(config)
+        if enabled {
+            storyPlayer.start()
+        } else {
+            storyPlayer.stop()
+        }
+        pushRuntime()
+    }
+
     private func syncMusicState() {
         if config.musicEnabled {
             music.start(config: config)
@@ -224,12 +312,16 @@ final class AppModel: ObservableObject {
         if listening {
             speech.stopKeepAlive(deactivateSession: !config.musicEnabled)
             listening = false
+            storyPlayer.stop()
         } else {
             AppConfigStore.save(config)
             cloud.onSettingsChanged()
             speech.startKeepAlive()
             listening = true
             speech.refreshInjectionStatus(autoEnable: true)
+            if config.storyModeEnabled {
+                storyPlayer.start()
+            }
         }
         pushRuntime()
     }
@@ -268,6 +360,26 @@ final class AppModel: ObservableObject {
                 pendingConfirmations.append(ComplianceManager.PendingConfirmation(question: question, answer: answer))
             }
         }
+    }
+
+    /// Compliance-gated speaking for one story segment. Unlike QA
+    /// answers, a pending segment is skipped (not queued) — the
+    /// story continues with the next segment.
+    private func speakStorySegment(_ segment: String, title: String) {
+        guard config.ttsEnabled else { return }
+        switch compliance.check(text: segment, config: config) {
+        case .pass:
+            ttsChars += segment.count
+            speech.speak(segment, rate: config.ttsRate)
+        case .rewrite(let cleaned):
+            if !cleaned.isEmpty {
+                ttsChars += cleaned.count
+                speech.speak(cleaned, rate: config.ttsRate)
+            }
+        case .pending:
+            break
+        }
+        _ = title
     }
 
     func approveConfirmation(id: UUID) {
@@ -321,6 +433,14 @@ final class AppModel: ObservableObject {
         snapshot.musicEnabled = config.musicEnabled
         snapshot.musicCurrentTrack = music.currentTitle
         snapshot.musicCachedCount = music.cachedCount
+        snapshot.storyEnabled = storyPlayer.snapshot.enabled
+        snapshot.storyTheme = storyPlayer.snapshot.theme
+        snapshot.storyCurrentTitle = storyPlayer.snapshot.currentTitle
+        snapshot.storySegmentIndex = storyPlayer.snapshot.segmentIndex
+        snapshot.storySegmentTotal = storyPlayer.snapshot.segmentTotal
+        snapshot.storyPhase = String(describing: storyPlayer.snapshot.phase)
+        snapshot.storyCacheCount = storyPlayer.snapshot.cacheCount
+        snapshot.storyPlayedCount = storyPlayer.snapshot.playedCount
         snapshot.startedAt = startedAt
         cloud.updateRuntime(snapshot)
     }

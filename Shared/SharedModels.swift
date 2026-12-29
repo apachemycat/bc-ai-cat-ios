@@ -46,6 +46,25 @@ struct AppConfig: Codable, Equatable {
     var confirmMode: String
     /// Gift / fan-rank / level-up announcements from OCR lines.
     var giftAnnounceEnabled: Bool
+    /// Story mode: LLM generates a whole themed story (JSON segments),
+    /// played segment by segment with gaps, idle-time only by default.
+    var storyModeEnabled: Bool
+    var storyTheme: String
+    var storyThemes: [String]
+    var storyStyle: String
+    var storySegments: Int
+    var storySegmentSentences: Int
+    var storyGapSec: Int
+    var storyCooldownSec: Int
+    var storyIdleOnly: Bool
+    var storyIdleThresholdSec: Int
+    var storyPrefetchNext: Bool
+    var storyCacheMax: Int
+    var storyCacheTtlDays: Int
+    var storyDedupHours: Int
+    var storyMaxPerHour: Int
+    var storyPromptTemplate: String
+    var storyAudienceAge: String
 
     static let defaultSystemPrompt = "你是一个中文直播间助聊助手。用简短、口语化、友好的中文回答观众的问题，控制在 40 字以内，直接给答案，不要重复问题，不要编造价格或库存。"
 
@@ -82,6 +101,23 @@ struct AppConfig: Codable, Equatable {
         bannedWords = AppConfig.defaultBannedWords
         confirmMode = "off"
         giftAnnounceEnabled = true
+        storyModeEnabled = false
+        storyTheme = ""
+        storyThemes = []
+        storyStyle = "bedtime"
+        storySegments = 8
+        storySegmentSentences = 3
+        storyGapSec = 40
+        storyCooldownSec = 20
+        storyIdleOnly = true
+        storyIdleThresholdSec = 20
+        storyPrefetchNext = true
+        storyCacheMax = 20
+        storyCacheTtlDays = 7
+        storyDedupHours = 24
+        storyMaxPerHour = 0
+        storyPromptTemplate = ""
+        storyAudienceAge = "all"
     }
 
     static let defaultBannedWords: [String] = [
@@ -111,6 +147,10 @@ struct AppConfig: Codable, Equatable {
         case cloudSyncIntervalSec, cloudConfigHash, cloudConfigVersion
         case answerCacheEnabled, answerCacheSimilarity, replyRules
         case complianceEnabled, bannedWords, confirmMode, giftAnnounceEnabled
+        case storyModeEnabled, storyTheme, storyThemes, storyStyle, storySegments
+        case storySegmentSentences, storyGapSec, storyCooldownSec, storyIdleOnly
+        case storyIdleThresholdSec, storyPrefetchNext, storyCacheMax, storyCacheTtlDays
+        case storyDedupHours, storyMaxPerHour, storyPromptTemplate, storyAudienceAge
     }
 
     init(from decoder: Decoder) throws {
@@ -148,6 +188,23 @@ struct AppConfig: Codable, Equatable {
         bannedWords = try c.decodeIfPresent([String].self, forKey: .bannedWords) ?? d.bannedWords
         confirmMode = try c.decodeIfPresent(String.self, forKey: .confirmMode) ?? d.confirmMode
         giftAnnounceEnabled = try c.decodeIfPresent(Bool.self, forKey: .giftAnnounceEnabled) ?? d.giftAnnounceEnabled
+        storyModeEnabled = try c.decodeIfPresent(Bool.self, forKey: .storyModeEnabled) ?? d.storyModeEnabled
+        storyTheme = try c.decodeIfPresent(String.self, forKey: .storyTheme) ?? d.storyTheme
+        storyThemes = try c.decodeIfPresent([String].self, forKey: .storyThemes) ?? d.storyThemes
+        storyStyle = try c.decodeIfPresent(String.self, forKey: .storyStyle) ?? d.storyStyle
+        storySegments = try c.decodeIfPresent(Int.self, forKey: .storySegments) ?? d.storySegments
+        storySegmentSentences = try c.decodeIfPresent(Int.self, forKey: .storySegmentSentences) ?? d.storySegmentSentences
+        storyGapSec = try c.decodeIfPresent(Int.self, forKey: .storyGapSec) ?? d.storyGapSec
+        storyCooldownSec = try c.decodeIfPresent(Int.self, forKey: .storyCooldownSec) ?? d.storyCooldownSec
+        storyIdleOnly = try c.decodeIfPresent(Bool.self, forKey: .storyIdleOnly) ?? d.storyIdleOnly
+        storyIdleThresholdSec = try c.decodeIfPresent(Int.self, forKey: .storyIdleThresholdSec) ?? d.storyIdleThresholdSec
+        storyPrefetchNext = try c.decodeIfPresent(Bool.self, forKey: .storyPrefetchNext) ?? d.storyPrefetchNext
+        storyCacheMax = try c.decodeIfPresent(Int.self, forKey: .storyCacheMax) ?? d.storyCacheMax
+        storyCacheTtlDays = try c.decodeIfPresent(Int.self, forKey: .storyCacheTtlDays) ?? d.storyCacheTtlDays
+        storyDedupHours = try c.decodeIfPresent(Int.self, forKey: .storyDedupHours) ?? d.storyDedupHours
+        storyMaxPerHour = try c.decodeIfPresent(Int.self, forKey: .storyMaxPerHour) ?? d.storyMaxPerHour
+        storyPromptTemplate = try c.decodeIfPresent(String.self, forKey: .storyPromptTemplate) ?? d.storyPromptTemplate
+        storyAudienceAge = try c.decodeIfPresent(String.self, forKey: .storyAudienceAge) ?? d.storyAudienceAge
     }
 }
 

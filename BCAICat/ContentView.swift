@@ -172,6 +172,54 @@ struct ContentView: View {
                     }
                 }
 
+                Section("讲故事模式") {
+                    Toggle("启用讲故事", isOn: Binding(
+                        get: { model.config.storyModeEnabled },
+                        set: { model.setStoryEnabled($0) }))
+                    Text("需「开始后台待命」且 App 在前台；无观众提问时按段播报故事，问答/礼物永远优先。")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    TextField("主题（如 睡前小故事）", text: $model.config.storyTheme)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Picker("风格", selection: $model.config.storyStyle) {
+                        Text("睡前故事").tag("bedtime")
+                        Text("历史故事").tag("history")
+                        Text("幽默故事").tag("joke")
+                        Text("科普故事").tag("science")
+                        Text("励志故事").tag("inspire")
+                        Text("自定义").tag("custom")
+                    }
+                    Picker("受众", selection: $model.config.storyAudienceAge) {
+                        Text("儿童（3–8岁）").tag("child")
+                        Text("成年人").tag("adult")
+                        Text("大众").tag("all")
+                    }
+                    Stepper("每篇段数 \(model.config.storySegments)", value: $model.config.storySegments, in: 4...12)
+                    Stepper("每段句数 \(model.config.storySegmentSentences)", value: $model.config.storySegmentSentences, in: 2...4)
+                    Stepper("段间停顿 \(model.config.storyGapSec) 秒", value: $model.config.storyGapSec, in: 10...120, step: 5)
+                    Stepper("篇间停顿 \(model.config.storyCooldownSec) 秒", value: $model.config.storyCooldownSec, in: 0...120, step: 5)
+                    Toggle("仅无问题时讲", isOn: $model.config.storyIdleOnly)
+                    Stepper("闲时阈值 \(model.config.storyIdleThresholdSec) 秒", value: $model.config.storyIdleThresholdSec, in: 5...120, step: 5)
+                    Toggle("预取下一篇", isOn: $model.config.storyPrefetchNext)
+                    Stepper("每小时上限 \(model.config.storyMaxPerHour) 篇（0=不限）", value: $model.config.storyMaxPerHour, in: 0...20)
+                    TextField("提示词模板（留空用内置，支持 {theme} {style} {segments} {sentences} {audience}）",
+                              text: $model.config.storyPromptTemplate, axis: .vertical)
+                        .lineLimit(2...5)
+                    HStack(spacing: 10) {
+                        Button("下一篇故事") { model.nextStory() }
+                        Button("保存设置") { model.saveConfig() }
+                    }
+                    if model.story.phase != .idle || !model.story.currentTitle.isEmpty {
+                        Text("正在讲：\(model.story.currentTitle.isEmpty ? "（生成中…）" : model.story.currentTitle) 第 \(model.story.segmentIndex) / \(model.story.segmentTotal) 段 · 本地缓存 \(model.story.cacheCount) 篇 · 已讲 \(model.story.playedCount) 篇")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    if !model.story.lastError.isEmpty {
+                        Text("故事: \(model.story.lastError)").font(.caption).foregroundColor(.red)
+                    }
+                }
+
                 Section("问答与合规") {
                     Toggle("回答缓存", isOn: $model.config.answerCacheEnabled)
                     Text("相似问题命中缓存直接播报，不调用 LLM（需至少出现 2 次）")

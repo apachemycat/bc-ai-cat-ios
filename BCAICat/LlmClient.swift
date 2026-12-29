@@ -9,6 +9,25 @@ struct LlmResult {
 /// (DeepSeek / Qwen / OpenAI …) and LAN servers such as llama.cpp.
 final class LlmClient {
     func ask(question: String, config: AppConfig) -> LlmResult {
+        let result = chat(system: config.systemPrompt,
+                          user: question,
+                          temperature: config.temperature,
+                          maxTokens: config.maxTokens,
+                          timeout: 20,
+                          config: config)
+        guard let raw = result.text else { return result }
+        let answer = LlmClient.cleanAnswer(raw)
+        return answer.isEmpty ? LlmResult(text: nil, error: "LLM 返回为空")
+                              : LlmResult(text: answer, error: nil)
+    }
+
+    /// Generic OpenAI-compatible chat completion, returning the raw
+    /// assistant content (no answer cleaning / truncation). Story
+    /// generation uses this with its own system prompt and larger
+    /// token budget.
+    func chat(system: String, user: String, temperature: Double,
+              maxTokens: Int, timeout: TimeInterval = 20,
+              config: AppConfig) -> LlmResult {
         let base = config.llmBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !base.isEmpty, let url = URL(string: base + "/chat/completions") else {
@@ -20,7 +39,7 @@ final class LlmClient {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !apiKey.isEmpty {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -29,11 +48,11 @@ final class LlmClient {
         let payload: [String: Any] = [
             "model": model,
             "messages": [
-                ["role": "system", "content": config.systemPrompt],
-                ["role": "user", "content": question]
+                ["role": "system", "content": system],
+                ["role": "user", "content": user]
             ],
-            "temperature": config.temperature,
-            "max_tokens": config.maxTokens,
+            "temperature": temperature,
+            "max_tokens": maxTokens,
             "stream": false
         ]
         guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
@@ -69,7 +88,7 @@ final class LlmClient {
                 result = LlmResult(text: nil, error: "响应解析失败")
                 return
             }
-            let answer = LlmClient.cleanAnswer(content)
+            let answer = content.trimmingCharacters(in: .whitespacesAndNewlines)
             if answer.isEmpty {
                 result = LlmResult(text: nil, error: "LLM 返回为空")
             } else {
@@ -77,7 +96,7 @@ final class LlmClient {
             }
         }
         task.resume()
-        _ = semaphore.wait(timeout: .now() + 25)
+        _ = semaphore.wait(timeout: .now() + timeout + 5)
         if !finished {
             task.cancel()
             return LlmResult(text: nil, error: "请求超时")

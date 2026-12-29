@@ -44,6 +44,14 @@ struct CloudRuntimeSnapshot {
     var musicEnabled: Bool = false
     var musicCurrentTrack: String = ""
     var musicCachedCount: Int = 0
+    var storyEnabled: Bool = false
+    var storyTheme: String = ""
+    var storyCurrentTitle: String = ""
+    var storySegmentIndex: Int = 0
+    var storySegmentTotal: Int = 0
+    var storyPhase: String = "idle"
+    var storyCacheCount: Int = 0
+    var storyPlayedCount: Int = 0
     var startedAt: TimeInterval = Date().timeIntervalSince1970
 }
 
@@ -68,6 +76,9 @@ final class CloudSyncService {
     var onSyncCompleted: (() -> Void)?
     var onReload: (() -> Void)?
     var onClearSession: (() -> Void)?
+    /// Story-mode commands: start_story / stop_story / next_story /
+    /// set_story_theme (payload carries "theme" for the last one).
+    var onStoryCommand: ((String, [String: Any]) -> Void)?
 
     private enum Prefs {
         static let lastAt = "bcaicat.cloud.lastAt"
@@ -408,6 +419,12 @@ final class CloudSyncService {
                     }
                     ack["ok"] = true
                     ack["result"] = "cleared"
+                case "start_story", "stop_story", "next_story", "set_story_theme":
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onStoryCommand?(type, payload)
+                    }
+                    ack["ok"] = true
+                    ack["result"] = "story command dispatched"
                 default:
                     ack["ok"] = false
                     ack["error"] = "unknown command: \(type.prefix(40))"
@@ -551,6 +568,16 @@ final class CloudSyncService {
                 "enabled": config.musicEnabled,
                 "current_track": snap.musicCurrentTrack,
                 "cached_count": snap.musicCachedCount
+            ],
+            "story": [
+                "enabled": snap.storyEnabled,
+                "theme": snap.storyTheme,
+                "current_title": snap.storyCurrentTitle,
+                "segment_index": snap.storySegmentIndex,
+                "segment_total": snap.storySegmentTotal,
+                "phase": snap.storyPhase,
+                "cache_count": snap.storyCacheCount,
+                "played_count": snap.storyPlayedCount
             ]
         ]
     }
@@ -751,6 +778,65 @@ extension AppConfig {
                     priority: patchInt(entry, "priority") ?? 100))
             }
             if !rules.isEmpty { c.replyRules = Array(rules.prefix(50)) }
+        }
+        if let v = patchBool(patch, "storyModeEnabled", "story_mode_enabled") {
+            c.storyModeEnabled = v
+        }
+        if let v = patchString(patch, "storyTheme", "story_theme") {
+            let theme = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !theme.isEmpty { c.storyTheme = String(theme.prefix(80)) }
+        }
+        if let raw = patch["storyThemes"] as? [Any] {
+            let themes = raw.compactMap { stringValue($0) }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            c.storyThemes = Array(themes.prefix(20))
+        }
+        if let v = patchString(patch, "storyStyle", "story_style") {
+            let style = v.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if ["bedtime", "history", "joke", "science", "inspire", "custom"].contains(style) {
+                c.storyStyle = style
+            }
+        }
+        if let v = patchInt(patch, "storySegments", "story_segments") {
+            c.storySegments = min(12, max(4, v))
+        }
+        if let v = patchInt(patch, "storySegmentSentences", "story_segment_sentences") {
+            c.storySegmentSentences = min(4, max(2, v))
+        }
+        if let v = patchInt(patch, "storyGapSec", "story_gap_sec") {
+            c.storyGapSec = min(120, max(10, v))
+        }
+        if let v = patchInt(patch, "storyCooldownSec", "story_cooldown_sec") {
+            c.storyCooldownSec = min(120, max(0, v))
+        }
+        if let v = patchBool(patch, "storyIdleOnly", "story_idle_only") {
+            c.storyIdleOnly = v
+        }
+        if let v = patchInt(patch, "storyIdleThresholdSec", "story_idle_threshold_sec") {
+            c.storyIdleThresholdSec = min(120, max(5, v))
+        }
+        if let v = patchBool(patch, "storyPrefetchNext", "story_prefetch_next") {
+            c.storyPrefetchNext = v
+        }
+        if let v = patchInt(patch, "storyCacheMax", "story_cache_max") {
+            c.storyCacheMax = min(100, max(1, v))
+        }
+        if let v = patchInt(patch, "storyCacheTtlDays", "story_cache_ttl_days") {
+            c.storyCacheTtlDays = min(30, max(1, v))
+        }
+        if let v = patchInt(patch, "storyDedupHours", "story_dedup_hours") {
+            c.storyDedupHours = min(168, max(1, v))
+        }
+        if let v = patchInt(patch, "storyMaxPerHour", "story_max_per_hour") {
+            c.storyMaxPerHour = max(0, v)
+        }
+        if let v = patchString(patch, "storyPromptTemplate", "story_prompt_template") {
+            c.storyPromptTemplate = String(v.prefix(4000))
+        }
+        if let v = patchString(patch, "storyAudienceAge", "story_audience_age") {
+            let age = v.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if ["child", "adult", "all"].contains(age) { c.storyAudienceAge = age }
         }
         return c
     }
