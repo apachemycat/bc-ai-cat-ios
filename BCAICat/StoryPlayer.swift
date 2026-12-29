@@ -188,8 +188,8 @@ final class StoryPlayer {
                                                maxEntries: config.storyCacheMax,
                                                ttlDays: config.storyCacheTtlDays)
                     self.startPlaying(entry)
-                case .failure(let message):
-                    self.fail(message)
+                case .failure(let failure):
+                    self.fail(failure.message)
                 }
             }
         }

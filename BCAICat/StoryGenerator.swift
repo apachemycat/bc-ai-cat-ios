@@ -7,7 +7,17 @@ import Foundation
 ///
 /// Story generation must run off the main thread (blocking LLM call).
 enum StoryGenerator {
-    static func generate(theme: String, config: AppConfig) -> Result<(title: String, segments: [String]), String> {
+    enum Failure: Error {
+        case message(String)
+
+        var message: String {
+            switch self {
+            case .message(let text): return text
+            }
+        }
+    }
+
+    static func generate(theme: String, config: AppConfig) -> Result<(title: String, segments: [String]), Failure> {
         let system = prompt(config: config, theme: theme)
         let user = "主题：\(theme)\n请生成一个完整的故事。"
         let maxTokens = min(4096, max(512, config.storySegments * config.storySegmentSentences * 80))
@@ -15,10 +25,10 @@ enum StoryGenerator {
                                       temperature: min(1.2, max(0.4, config.temperature + 0.3)),
                                       maxTokens: maxTokens, timeout: 45, config: config)
         guard let raw = result.text, !raw.isEmpty else {
-            return .failure(result.error ?? "故事生成失败")
+            return .failure(.message(result.error ?? "故事生成失败"))
         }
         guard let parsed = parse(raw, config: config) else {
-            return .failure("故事格式解析失败")
+            return .failure(.message("故事格式解析失败"))
         }
         return .success(parsed)
     }
