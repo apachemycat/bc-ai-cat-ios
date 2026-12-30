@@ -22,6 +22,7 @@ final class QAService {
     private let cache = AnswerCacheStore()
     private var busy = false
     private var pending: [String]?
+    private var lastLLMAt: TimeInterval = 0
 
     func reset() {
         queue.async { [weak self] in
@@ -48,7 +49,16 @@ final class QAService {
                 self.pending = nil
                 self.lock.unlock()
                 if let next = next {
-                    self.handle(lines: next)
+                    // Keep at least 2s between LLM calls so a burst of
+                    // frames cannot hammer the endpoint back-to-back.
+                    let elapsed = Date().timeIntervalSince1970 - self.lastLLMAt
+                    if elapsed < 2.0 {
+                        queue.asyncAfter(deadline: .now() + (2.0 - elapsed)) { [weak self] in
+                            self?.handle(lines: next)
+                        }
+                    } else {
+                        self.handle(lines: next)
+                    }
                 }
             }
             let config = AppConfigStore.load()
@@ -65,14 +75,18 @@ final class QAService {
                 DispatchQueue.main.async { self.onAnswer?(question, cached, "cache") }
                 return
             }
+            self.lock.lock()
+            self.lastLLMAt = Date().timeIntervalSince1970
+            self.lock.unlock()
             let result = self.llm.ask(question: question, config: config)
             if let answer = result.text, !answer.isEmpty {
                 self.cache.record(question: question, answer: answer)
                 DispatchQueue.main.async { self.onAnswer?(question, answer, "llm") }
             } else {
-                // Neutral fallback: keep the room responsive without
-                // fabricating prices, stock or product facts.
                 DispatchQueue.main.async {
+                    self.onError?("LLM: \(result.error ?? "未知错误")")
+                    // Neutral fallback: keep the room responsive without
+                    // fabricating prices, stock or product facts.
                     self.onAnswer?(question, "这个问题主播稍后亲自回答，谢谢大家的支持！", "fallback")
                 }
             }

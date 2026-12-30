@@ -520,13 +520,14 @@ final class CloudSyncService {
             "locked": false,
             "power_save": lowPower
         ]
+        let usage = LlmClient.usageSnapshot()
         let cost: [String: Any] = [
             "llm_calls": snap.llmCalls,
             "scene_calls": 0,
             "cache_hits": snap.cacheHits,
             "rule_hits": snap.ruleHits,
-            "prompt_tokens": 0,
-            "completion_tokens": 0,
+            "prompt_tokens": usage.prompt,
+            "completion_tokens": usage.completion,
             "tts_calls": snap.answerCount,
             "tts_chars": snap.ttsChars,
             "total_cost": 0.0
@@ -716,6 +717,13 @@ extension AppConfig {
         }
         if let v = patchInt(patch, "cloudSyncIntervalSec", "cloud_sync_interval_sec") {
             c.cloudSyncIntervalSec = min(3600, max(60, v))
+        }
+        if let v = patchBool(patch, "cloudSyncEnabled", "cloud_sync_enabled") {
+            c.cloudSyncEnabled = v
+        }
+        if let v = patchString(patch, "deviceId", "device_id") {
+            let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { c.deviceId = String(trimmed.prefix(128)) }
         }
         if let v = patchDouble(patch, "cropTop", "crop_top") {
             c.cropTop = min(0.98, max(0.0, v))

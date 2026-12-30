@@ -35,6 +35,7 @@ final class QuestionPipeline {
             if candidate.nick.isEmpty && !isCredibleQuestion(content: candidate.content) { continue }
             if recent.contains(where: { $0.key == k || similarity($0.key, k) >= 0.80 }) { continue }
             recent.append((k, now))
+            if recent.count > 200 { recent.removeFirst(recent.count - 200) }
             return candidate
         }
         return nil
@@ -47,6 +48,9 @@ final class QuestionPipeline {
     func markAnswered(_ content: String) {
         let now = Date().timeIntervalSince1970
         recent.append((key(content), now))
+        // Bound the dedup window: without a cap a busy room grows `recent`
+        // without limit and the similarity scan slows every frame.
+        if recent.count > 200 { recent.removeFirst(recent.count - 200) }
     }
 
     // MARK: - Text helpers

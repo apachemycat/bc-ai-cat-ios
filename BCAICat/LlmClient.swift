@@ -8,6 +8,29 @@ struct LlmResult {
 /// Minimal OpenAI-compatible chat completions client. Works with cloud APIs
 /// (DeepSeek / Qwen / OpenAI …) and LAN servers such as llama.cpp.
 final class LlmClient {
+    /// Cumulative token usage from successful responses, for the
+    /// server status snapshot (mirrors Android's CostTracker).
+    private static let usageLock = NSLock()
+    private static var promptTokensTotal = 0
+    private static var completionTokensTotal = 0
+
+    static func usageSnapshot() -> (prompt: Int, completion: Int) {
+        usageLock.lock()
+        defer { usageLock.unlock() }
+        return (promptTokensTotal, completionTokensTotal)
+    }
+
+    private static func recordUsage(_ obj: [String: Any]) {
+        guard let usage = obj["usage"] as? [String: Any] else { return }
+        let prompt = usage["prompt_tokens"] as? Int ?? 0
+        let completion = usage["completion_tokens"] as? Int ?? 0
+        guard prompt > 0 || completion > 0 else { return }
+        usageLock.lock()
+        promptTokensTotal += prompt
+        completionTokensTotal += completion
+        usageLock.unlock()
+    }
+
     func ask(question: String, config: AppConfig) -> LlmResult {
         let result = chat(system: config.systemPrompt,
                           user: question,
@@ -60,8 +83,34 @@ final class LlmClient {
         }
         request.httpBody = body
 
+        // One retry on transient failures only (network errors, 429 and
+        // 5xx). Other 4xx and parse failures are not retried — a second
+        // identical request would fail the same way.
+        var lastResult = LlmResult(text: nil, error: "请求超时")
+        for attempt in 0..<2 {
+            let outcome = perform(request: request, timeout: timeout)
+            switch outcome {
+            case .success(let result):
+                return result
+            case .retryable(let result):
+                lastResult = result
+                if attempt == 0 { Thread.sleep(forTimeInterval: 0.5) }
+            case .fatal(let result):
+                return result
+            }
+        }
+        return lastResult
+    }
+
+    private enum Attempt {
+        case success(LlmResult)
+        case retryable(LlmResult)
+        case fatal(LlmResult)
+    }
+
+    private func perform(request: URLRequest, timeout: TimeInterval) -> Attempt {
         let semaphore = DispatchSemaphore(value: 0)
-        var result = LlmResult(text: nil, error: "请求超时")
+        var outcome: Attempt = .retryable(LlmResult(text: nil, error: "请求超时"))
         var finished = false
         let task = URLSession.shared.dataTask(with: request) { data, response, error in
             defer {
@@ -69,39 +118,41 @@ final class LlmClient {
                 semaphore.signal()
             }
             if let error = error {
-                result = LlmResult(text: nil, error: "网络错误: \(error.localizedDescription)")
+                outcome = .retryable(LlmResult(text: nil, error: "网络错误: \(error.localizedDescription)"))
                 return
             }
             guard let data = data else {
-                result = LlmResult(text: nil, error: "无响应")
+                outcome = .retryable(LlmResult(text: nil, error: "无响应"))
                 return
             }
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 let text = String(data: data, encoding: .utf8) ?? ""
-                result = LlmResult(text: nil, error: "HTTP \(http.statusCode): \(text.prefix(120))")
+                let result = LlmResult(text: nil, error: "HTTP \(http.statusCode): \(text.prefix(120))")
+                outcome = (http.statusCode == 429 || http.statusCode >= 500) ? .retryable(result) : .fatal(result)
                 return
             }
             guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = obj["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any],
                   let content = message["content"] as? String else {
-                result = LlmResult(text: nil, error: "响应解析失败")
+                outcome = .fatal(LlmResult(text: nil, error: "响应解析失败"))
                 return
             }
+            LlmClient.recordUsage(obj)
             let answer = content.trimmingCharacters(in: .whitespacesAndNewlines)
             if answer.isEmpty {
-                result = LlmResult(text: nil, error: "LLM 返回为空")
+                outcome = .fatal(LlmResult(text: nil, error: "LLM 返回为空"))
             } else {
-                result = LlmResult(text: answer, error: nil)
+                outcome = .success(LlmResult(text: answer, error: nil))
             }
         }
         task.resume()
         _ = semaphore.wait(timeout: .now() + timeout + 5)
         if !finished {
             task.cancel()
-            return LlmResult(text: nil, error: "请求超时")
+            return .retryable(LlmResult(text: nil, error: "请求超时"))
         }
-        return result
+        return outcome
     }
 
     static func cleanAnswer(_ raw: String) -> String {
