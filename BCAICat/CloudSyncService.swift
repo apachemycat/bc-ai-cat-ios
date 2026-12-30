@@ -683,6 +683,27 @@ extension AppConfig {
         if let v = patchString(patch, "systemPrompt", "system_prompt") {
             c.systemPrompt = String(v.prefix(4000))
         }
+        // Multi-provider list (Android shape): derive the single iOS LLM
+        // endpoint from the entry matching activeLlmId. Only apply when
+        // the entry carries a complete baseUrl + apiKey, so a seed with
+        // empty keys never blanks a locally working configuration.
+        if let providers = patch["llmProviders"] as? [[String: Any]],
+           !providers.isEmpty {
+            let wanted = patchString(patch, "activeLlmId", "active_llm_id")
+            let entry = providers.first { ($0["id"] as? String) == wanted }
+                ?? providers.first { ($0["enabled"] as? Bool) == true }
+            if let entry,
+               let base = patchString(entry, "baseUrl", "base_url"),
+               let key = patchString(entry, "apiKey", "api_key"),
+               let model = patchString(entry, "model"),
+               !base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                c.llmBaseURL = String(base.prefix(500))
+                c.llmAPIKey = String(key.prefix(300))
+                c.llmModel = String(model.prefix(200))
+            }
+        }
         // Cloud bootstrap overrides: only non-empty values apply, so a
         // server config can rotate the URL/token but never clear a local one.
         if let v = patchString(patch, "cloudServerURL", "cloudServerUrl", "cloud_server_url") {
